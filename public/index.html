@@ -8,6 +8,7 @@
 <link rel="icon" href="/icon.svg">
 <link rel="manifest" href="/manifest.webmanifest">
 <link rel="stylesheet" href="/style.css">
+<script src="/outbox.js"></script>
 <script type="module" src="/app.js"></script>
 </head>
 <body>
@@ -15,19 +16,25 @@
   <h1>GetItDone</h1>
   <button id="new" class="primary" hidden>Add task</button>
 </header>
-<p id="banner" role="status" hidden></p>
+<p id="offline" class="banner" role="status" hidden></p>
+<p id="banner" class="banner" role="alert" hidden></p>
+<div id="problems" class="banner" role="alert" hidden>
+  <p>These changes couldn't be saved:</p>
+  <ul></ul>
+  <button type="button">OK</button>
+</div>
 <main id="main"></main>
 
-<form id="login" hidden>
-  <label>Password <input type="password" name="password" autocomplete="current-password" required></label>
-  <button class="primary">Sign in</button>
-  <p class="error" role="alert"></p>
-</form>
+<footer id="footer" hidden>
+  <span id="me"></span>
+  <button type="button" id="reminders" hidden></button>
+</footer>
 
 <dialog id="editor" aria-labelledby="editor-title">
   <form method="dialog">
     <h2 id="editor-title">Add task</h2>
     <label>What needs doing? <input name="title" maxlength="120" required autocomplete="off" placeholder="Clean the kitchen"></label>
+    <label id="for">For <select name="ownerId"></select></label>
     <label>Notes <textarea name="notes" maxlength="1000" rows="2"></textarea></label>
     <div class="pair">
       <label>Due <input type="datetime-local" name="due"></label>
@@ -66,6 +73,20 @@
 </dialog>
 
 <dialog id="viewer" aria-label="Photo"><button type="button" class="plain"><img alt=""></button></dialog>
-<input type="file" id="camera" accept="image/*" hidden>
+
+<dialog id="camera" aria-label="Take a photo">
+  <video playsinline muted></video>
+  <img id="still" alt="The photo you took">
+  <p id="camera-error" class="error" role="alert"></p>
+  <div class="actions">
+    <button type="button" id="camera-close">Cancel</button>
+    <button type="button" id="pick">Choose a photo</button>
+    <button type="button" id="flip">Flip</button>
+    <button type="button" id="shutter" class="primary">Take</button>
+    <button type="button" id="retake">Try again</button>
+    <button type="button" id="use" class="primary">Use photo</button>
+  </div>
+  <input type="file" id="file" accept="image/*" hidden>
+</dialog>
 </body>
 </html>

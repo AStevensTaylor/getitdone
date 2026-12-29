@@ -1,9 +1,7 @@
 import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
-import { Store } from "../server/store.ts";
-import { Checker } from "../server/checker.ts";
-import { clockStore, FakeVision, input, JPEG, tempDir } from "./helpers.ts";
+import { clockStore, FakeVision, input, JPEG, tempDir, newChecker, OneUserStore } from "./helpers.ts";
 
 const plain = (...names: string[]) => names.map((title) => ({ title, needsPhoto: false }));
 const titles = (s: Array<{ title: string }>) => s.map((x) => x.title);
@@ -36,14 +34,14 @@ test("the next run gets the general steps, unticked, but not those from a photo"
 
 test("a database from before steps still opens", (t) => {
   const dir = tempDir(t);
-  const first = new Store(dir);
+  const first = new OneUserStore(dir);
   const { id } = first.add(input());
   first.close();
   const db = new DatabaseSync(`${dir}/getitdone.db`);
   db.exec("ALTER TABLE tasks DROP COLUMN steps");
   db.exec("ALTER TABLE photos DROP COLUMN stepId");
   db.close();
-  const store = new Store(dir);
+  const store = new OneUserStore(dir);
   t.after(() => store.close());
   assert.deepEqual(store.get(id)!.steps, []);
 });
@@ -51,7 +49,7 @@ test("a database from before steps still opens", (t) => {
 test("a step's photo ticks it when it passes, and the task stays open", async (t) => {
   const { store } = clockStore(t, "2026-12-01T10:00:00Z");
   const vision = new FakeVision();
-  const checker = new Checker(store, vision);
+  const checker = newChecker(store, vision);
   const task = store.add(input({ steps: [{ title: "A", needsPhoto: true }, { title: "B", needsPhoto: true }] }));
   const [a, b] = task.steps;
   vision.answer = () => ({ pass: false, reason: "No.", missing: [] });
@@ -84,7 +82,7 @@ test("a step's photo is dropped if the step is removed while it's being checked"
   const task = store.add(input({ steps: [{ title: "A", needsPhoto: true }] }));
   store.addPhoto(task.id, "step", "image/jpeg", JPEG, task.steps[0]!.id);
   vision.answer = () => { store.edit(task.id, input({ steps: [] })); return { pass: true, reason: "", missing: [] }; };
-  await new Checker(store, vision).run();
+  await newChecker(store, vision).run();
   assert.equal(store.waitingPhotos().length, 0);
   assert.equal(store.get(task.id)!.status, "open");
 });

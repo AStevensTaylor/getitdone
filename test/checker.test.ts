@@ -1,13 +1,12 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { Checker } from "../server/checker.ts";
 import { NoAnswer, VisionUnavailable } from "../server/vision.ts";
-import { clockStore, FakeVision, input, JPEG } from "./helpers.ts";
+import { clockStore, FakeVision, input, JPEG, newChecker } from "./helpers.ts";
 
 const setup = (t: Parameters<typeof clockStore>[0]) => {
   const { store, set } = clockStore(t, "2026-12-01T10:00:00Z");
   const vision = new FakeVision();
-  const checker = new Checker(store, vision);
+  const checker = newChecker(store, vision);
   const task = store.add(input({ proof: "before_after", standard: "Spotless" }));
   const send = (kind: "before" | "after") => store.addPhoto(task.id, kind, "image/jpeg", JPEG);
   return { store, set, vision, checker, task, send };

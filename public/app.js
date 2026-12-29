@@ -1,5 +1,6 @@
 // @ts-check
-// The whole client. The server answers every change with the full list, and the page is redrawn from it.
+// The page. What it shows is the last list the server sent, with the changes that haven't reached the server yet applied
+// on top. Every change goes through the queue in outbox.js, online or not.
 
 const $ = (/** @type {string} */ s, root = document) => /** @type {any} */ (root.querySelector(s));
 
@@ -13,56 +14,91 @@ function el(tag, props = {}, ...children) {
 const REPEAT_TEXT = { daily: "every day", weekdays: "every weekday", weekly: "every week", fortnightly: "every two weeks", monthly: "every month" };
 const STATUS_TEXT = { done: "Done", missed: "Missed", skipped: "Skipped" };
 
-let state = { open: [], closed: [], problem: null };
-/** What each task is waiting for, by task id: a photo on its way up, or steps from the model. */
+/** The last list from the server. */
+let state = { me: null, people: [], open: [], given: [], closed: [], problem: null };
+/** Changes the server doesn't have yet. */
+let unsent = [];
+let offline = false;
+/** What each task is waiting for, by task id. Nothing else can be done with it meanwhile. */
 const busy = new Map();
 /** The last error per task id, shown on its card. */
 const errors = new Map();
 let pollTimer = 0;
 
+/** Ask the server something directly. Only for what can't wait in the queue. */
 async function api(method, path, body) {
-  const isBlob = body instanceof Blob;
   let res;
   try {
     res = await fetch(`/api/${path}`, {
       method,
-      headers: { ...(method === "GET" ? {} : { "x-getitdone": "1" }), ...(body ? { "content-type": isBlob ? body.type : "application/json" } : {}) },
-      body: body ? (isBlob ? body : JSON.stringify(body)) : undefined,
+      headers: { ...(method === "GET" ? {} : { "x-getitdone": "1" }), ...(body ? { "content-type": "application/json" } : {}) },
+      body: body && JSON.stringify(body),
+      // Only the model is slow
+      signal: AbortSignal.timeout(method === "POST" && path !== "push" ? 180_000 : Outbox.ANSWER_MS),
     });
   } catch {
-    throw new Error("Can't reach the server.");
+    throw Object.assign(new Error("This needs a connection to the server."), { offline: true });
   }
-  const data = await res.json().catch(() => ({}));
-  if (res.status === 401 && path !== "login") showLogin();
-  if (!res.ok) throw new Error(data.error ?? `The server returned an error (${res.status}).`);
+  const data = await res.json().catch(() => null);
+  if (!data) throw Object.assign(new Error("The server isn't answering."), { offline: true });
+  if (!res.ok) throw new Error(data.error);
   return data;
 }
 
-function show(next) {
-  state = next;
-  $("#login").hidden = true;
-  $("#new").hidden = false;
-  render();
-}
-
-/** Send a change for one task, and show what went wrong on its card if it fails. */
-async function change(task, method, path, body) {
+/** Queue a change, show it straight away, and send it if possible. */
+async function change(task, method, path, body, headers) {
   errors.delete(task.id);
-  try {
-    show(await api(method, path, body));
-  } catch (e) {
-    errors.set(task.id, e.message);
-    render();
-  }
+  const op = { id: crypto.randomUUID(), me: state.me, at: Date.now(), taskId: task.id, title: task.title, method, path, body, ...headers };
+  await Outbox.add(op);
+  unsent = [...unsent, op];
+  render();
+  // Asks the browser to send it later, even if the app is closed by then
+  navigator.serviceWorker?.ready.then((r) => /** @type {any} */ (r).sync?.register("outbox")).catch(() => {});
+  navigator.storage?.persist?.().catch(() => {});
+  void sync();
 }
 
-async function refresh() {
-  try {
-    show(await api("GET", "tasks"));
-    banner(null);
-  } catch (e) {
-    if ($("#login").hidden) banner(e.message);
-  }
+let syncing = null;
+let syncAgain = false;
+/** Send what's waiting, then fetch the current list. */
+function sync() {
+  if (syncing) syncAgain = true;
+  syncing ??= (async () => {
+    do {
+      syncAgain = false;
+      try {
+        await Outbox.flush();
+        const next = await api("GET", "tasks");
+        // Someone else is signed in on this device now, and may have changes of their own waiting
+        if (state.me && next.me !== state.me) syncAgain = true;
+        await Outbox.set("state", next);
+        offline = false;
+        banner(null);
+        void forgetPhotos(next);
+      } catch (e) {
+        offline = Boolean(e.offline);
+        banner(offline ? null : e.message);
+      }
+      await load();
+      render();
+    } while (syncAgain);
+  })().finally(() => (syncing = null));
+  return syncing;
+}
+
+/** Read the list and the queue from the device. */
+async function load() {
+  state = (await Outbox.get("state")) ?? state;
+  unsent = (await Outbox.all()).filter((op) => op.me === state.me);
+  showProblems((await Outbox.get("problems")) ?? []);
+}
+
+/** Delete this device's copies of photos that are gone from the list. */
+async function forgetPhotos(list) {
+  if (!("caches" in window)) return;
+  const listed = new Set([...list.open, ...list.given, ...list.closed].flatMap((t) => [t.before, t.after, ...t.steps.map((s) => s.photo)]).map((p) => p && `/api/photos/${p.id}`));
+  const cache = await caches.open("photos");
+  for (const req of await cache.keys()) if (!listed.has(new URL(req.url).pathname)) await cache.delete(req);
 }
 
 function banner(message) {
@@ -70,12 +106,74 @@ function banner(message) {
   $("#banner").textContent = message ?? "";
 }
 
-function showLogin() {
-  $("#login").hidden = false;
-  $("#new").hidden = true;
-  $("#main").replaceChildren();
-  banner(null);
+/** Changes the server refused, until the person has seen them. */
+function showProblems(problems) {
+  $("#problems").hidden = problems.length === 0;
+  $("#problems ul").replaceChildren(...problems.map((p) => el("li", { textContent: `${p.title}: ${p.message}` })));
 }
+
+// ---- Changes the server doesn't have yet ----
+
+/** Photos in the queue, as addresses the page can show, by change id. */
+const localPhotos = new Map();
+function localPhoto(op) {
+  if (!localPhotos.has(op.id)) localPhotos.set(op.id, URL.createObjectURL(op.body));
+  return { id: op.id, src: localPhotos.get(op.id), source: op.headers?.["x-source"] ?? null, check: null, unsent: true };
+}
+
+/** The list as it will be once the queue has gone. */
+function current() {
+  for (const [id, url] of localPhotos) {
+    if (unsent.some((op) => op.id === id)) continue;
+    URL.revokeObjectURL(url);
+    localPhotos.delete(id);
+  }
+  if (!unsent.length) return state;
+  const view = structuredClone(state);
+  for (const op of unsent) apply(view, op);
+  const byDue = (a, b) => (a.due ? Date.parse(a.due) : Infinity) - (b.due ? Date.parse(b.due) : Infinity);
+  view.open.sort(byDue);
+  view.given.sort(byDue);
+  return view;
+}
+
+function apply(view, op) {
+  const [, id, action, sub, last] = op.path.split("/");
+  const place = (task) => view[task.ownerId === view.me ? "open" : "given"].push(task);
+  if (!id) {
+    const { steps, timeZone: _, ...fields } = op.body;
+    return place({
+      ...fields, ownerId: fields.ownerId ?? view.me, creatorId: view.me, status: "open", opensAt: null, closedAt: null, locked: false, unlockAt: null, before: null, after: null,
+      steps: steps.map((s) => ({ ...s, done: false, photo: null })),
+    });
+  }
+  const list = [view.open, view.given, view.closed].find((l) => l.some((t) => t.id === id));
+  if (!list) return;
+  const task = list.find((t) => t.id === id);
+  const leave = () => list.splice(list.indexOf(task), 1);
+  const close = (status) => {
+    leave();
+    view.closed.unshift({ ...task, status, closedAt: new Date(op.at).toISOString() });
+  };
+  if (op.method === "DELETE") return leave();
+  if (op.method === "PUT") {
+    const { steps, timeZone: _, ...fields } = op.body;
+    leave();
+    Object.assign(task, fields, { steps: steps.map((s) => task.steps.find((was) => was.id === s.id && Object.assign(was, s)) ?? { ...s, done: false, photo: null }) });
+    return place(task);
+  }
+  const step = action === "steps" && task.steps.find((s) => s.id === sub);
+  if (action === "photos") task[sub] = localPhoto(op);
+  else if (step && last === "photo") step.photo = localPhoto(op);
+  else if (step) step.done = op.body.done;
+  else if (action === "done") close("done");
+  else if (action === "skip") close("skipped");
+  else if (action === "handback") leave();
+  else if (action === "lock") Object.assign(task, { locked: true, unlockAt: null });
+  else if (action === "unlock" && !task.unlockAt) Object.assign(task, { unlockAt: new Date(op.at + 24 * 3_600_000).toISOString(), unlockUnsent: true });
+}
+
+const person = (id) => (id === state.me ? "you" : (state.people.find((p) => p.id === id)?.name ?? "someone"));
 
 // ---- Dates ----
 
@@ -97,16 +195,18 @@ const localValue = (d) => new Date(d.getTime() - d.getTimezoneOffset() * 60_000)
 
 // ---- Drawing ----
 
-const waiting = (task) => (task.proof !== "none" && [task.before, task.after].some((p) => p && !p.check)) || task.steps.some((s) => s.photo && !s.photo.check);
+/** Whether the server is working on one of its photos. */
+const waiting = (task) => (task.proof !== "none" && [task.before, task.after].some((p) => p && !p.check && !p.unsent)) || task.steps.some((s) => s.photo && !s.photo.check && !s.photo.unsent);
 /** Steps that hold up finishing the task: they need a photo, and none is in or being checked. */
 const unproved = (task) => task.steps.filter((s) => s.needsPhoto && !s.done && (!s.photo || s.photo.check));
 
 function render() {
   // Keep closed tasks the person has opened as they were
   const expanded = new Set([...document.querySelectorAll("details[open]")].map((d) => /** @type {HTMLElement} */ (d).dataset.id));
+  const view = current();
   const now = Date.now();
   const late = [], today = [], later = [], anytime = [];
-  for (const t of state.open) {
+  for (const t of view.open) {
     if (!t.due) anytime.push(t);
     else if (Date.parse(t.due) < now) late.push(t);
     else if (Date.parse(t.due) < startOfDay(1)) today.push(t);
@@ -115,17 +215,24 @@ function render() {
   const group = (title, tasks, draw = card) => (tasks.length ? el("section", {}, el("h2", { textContent: title }), tasks.map(draw)) : null);
   $("#main").replaceChildren(
     ...[
-      state.open.length ? null : el("p", { className: "empty", textContent: "Nothing to do. Add a task to get started." }),
+      view.open.length ? null : el("p", { className: "empty", textContent: state.me ? "Nothing to do. Add a task to get started." : "Connect to the server once to get started." }),
       group("Overdue", late),
       group("Today", today),
       group("Any time", anytime),
       group("Coming up", later),
-      group("Finished", state.closed, (t) => closedRow(t, expanded.has(t.id))),
+      group("Given to others", view.given),
+      group("Finished", view.closed, (t) => closedRow(t, expanded.has(t.id))),
     ].filter((n) => n !== null),
   );
+  $("#new").hidden = !state.me;
+  $("#footer").hidden = !state.me;
+  $("#me").textContent = state.people.length > 1 ? `Signed in as ${state.people.find((p) => p.id === state.me)?.name}` : "";
+  const count = `${unsent.length} ${unsent.length === 1 ? "change is" : "changes are"}`;
+  $("#offline").hidden = !offline;
+  $("#offline").textContent = unsent.length ? `You're offline. ${count} saved here and will be sent when you're back.` : "You're offline. You can carry on, and it will catch up when you're back.";
   clearTimeout(pollTimer);
-  const delay = state.open.some(waiting) ? (state.problem ? 30_000 : 3_000) : 60_000;
-  pollTimer = window.setTimeout(() => (document.hidden ? null : refresh()), delay);
+  const delay = offline ? 30_000 : [...state.open, ...state.given].some(waiting) ? (state.problem ? 30_000 : 3_000) : 60_000;
+  pollTimer = window.setTimeout(() => (document.hidden ? null : sync()), delay);
 }
 
 function meta(task) {
@@ -133,15 +240,21 @@ function meta(task) {
   const parts = [];
   if (task.due) parts.push(el("span", { className: late ? "late" : "", textContent: `Due ${when(task.due)}` }));
   if (task.repeat) parts.push(el("span", { textContent: `${parts.length ? ", " : ""}${REPEAT_TEXT[task.repeat]}` }));
+  const who = task.ownerId !== state.me ? `For ${person(task.ownerId)}` : task.creatorId !== state.me ? `From ${person(task.creatorId)}` : null;
+  const lock = task.status === "open" && task.locked && (!task.unlockAt ? "Locked" : task.unlockUnsent && offline ? "Unlocks 24 hours after you're back online" : `Unlocks ${when(task.unlockAt)}`);
+  for (const extra of [who, lock]) if (extra) parts.push(el("span", { textContent: `${parts.length ? ", " : ""}${parts.length ? extra[0].toLowerCase() + extra.slice(1) : extra}` }));
   return parts.length ? el("p", { className: "meta" }, parts) : null;
 }
+
+const SOURCE_TEXT = { camera: "taken in the app", screenshot: "screenshot", existing: "existing photo" };
+const photoSrc = (photo) => photo.src ?? `/api/photos/${photo.id}`;
 
 function photos(task) {
   const figure = (label, photo) => {
     if (!photo) return null;
-    const src = `/api/photos/${photo.id}`;
+    const src = photoSrc(photo);
     const img = el("img", { src, alt: `${label} photo of ${task.title}`, loading: "lazy" });
-    return el("figure", {}, el("button", { className: "plain", type: "button", onclick: () => view(src, img.alt) }, img), el("figcaption", { textContent: label }));
+    return el("figure", {}, el("button", { className: "plain", type: "button", onclick: () => view(src, img.alt) }, img), el("figcaption", { textContent: `${label}: ${SOURCE_TEXT[photo.source] ?? "unknown source"}` }));
   };
   return task.before || task.after ? el("div", { className: "photos" }, figure("Before", task.before), figure("After", task.after)) : null;
 }
@@ -154,6 +267,7 @@ function result(task) {
 }
 
 function verdict(task, photo, [passed, failed] = ["Passed.", "Not done yet."]) {
+  if (photo.unsent) return el("p", { className: "result soft", textContent: offline ? "Saved here. It will be sent and checked when you're back online." : "Sending photo…" });
   if (!photo.check) {
     if (task.status !== "open") return null;
     return el("p", { className: "result soft", textContent: state.problem ? `Waiting to be checked. ${state.problem} It will be checked as soon as it can.` : "Checking your photo…" });
@@ -167,13 +281,16 @@ function verdict(task, photo, [passed, failed] = ["Passed.", "Not done yet."]) {
   );
 }
 
+const isMine = (task) => task.ownerId === state.me;
+const isManaged = (task) => task.creatorId === state.me;
+
 function steps(task) {
   if (!task.steps.length) return null;
   const done = task.steps.filter((s) => s.done).length;
   return el("div", { className: "steps" },
     el("p", { className: "soft", textContent: `Steps: ${done} of ${task.steps.length} done` }),
     el("ul", {}, task.steps.map((s) => {
-      const box = el("input", { type: "checkbox", checked: s.done, disabled: s.needsPhoto || task.status !== "open" || busy.has(task.id) });
+      const box = el("input", { type: "checkbox", checked: s.done, disabled: s.needsPhoto || !isMine(task) || task.status !== "open" || busy.has(task.id) });
       box.onchange = () => change(task, "POST", `tasks/${task.id}/steps/${s.id}`, { done: box.checked });
       return el("li", {}, el("label", {}, box, el("span", { textContent: s.title })), s.needsPhoto && stepProof(task, s));
     })),
@@ -182,12 +299,13 @@ function steps(task) {
 
 /** A step's own photo, what the check said about it, and the button to take one. */
 function stepProof(task, step) {
-  const canTake = task.status === "open" && !step.done && !tooEarly(task) && (!step.photo || step.photo.check) && (task.proof !== "before_after" || task.before);
+  const canTake = isMine(task) && task.status === "open" && !step.done && !tooEarly(task) && (!step.photo || step.photo.check) && (task.proof !== "before_after" || task.before);
   const alt = `Photo of ${step.title}`;
-  const src = step.photo && `/api/photos/${step.photo.id}`;
+  const src = step.photo && photoSrc(step.photo);
   return el("div", { className: "proof" },
     src && el("button", { type: "button", className: "plain", onclick: () => view(src, alt) }, el("img", { src, alt, loading: "lazy" })),
     el("div", {},
+      step.photo && el("p", { className: "soft", textContent: SOURCE_TEXT[step.photo.source] ? `Photo: ${SOURCE_TEXT[step.photo.source]}` : "Photo from an unknown source" }),
       step.photo && verdict(task, step.photo),
       !step.photo && !step.done && !canTake && el("p", { className: "soft", textContent: "Needs a photo" }),
       canTake && el("button", { type: "button", disabled: busy.has(task.id), textContent: step.photo ? "Retake step photo" : "Take step photo", onclick: () => take(task, `steps/${step.id}/photo`) }),
@@ -200,7 +318,12 @@ const tooEarly = (task) => task.opensAt && Date.parse(task.opensAt) > Date.now()
 async function breakDown(task) {
   const left = task.steps.filter((s) => !s.done).length;
   if (left && !confirm("Replace the steps you haven't ticked with new ones?")) return;
-  await during(task, "Working out the steps…", () => api("POST", `tasks/${task.id}/breakdown`));
+  await during(task, "Working out the steps…", async () => {
+    // The server needs what's been done so far to work out the rest
+    await sync();
+    await api("POST", `tasks/${task.id}/breakdown`);
+    await sync();
+  });
 }
 
 /** Do something slow for one task, saying so on its card. */
@@ -208,22 +331,26 @@ async function during(task, message, work) {
   busy.set(task.id, message);
   errors.delete(task.id);
   render();
-  let next = null;
   try {
-    next = await work();
+    await work();
   } catch (e) {
     errors.set(task.id, e.message);
   }
   busy.delete(task.id);
-  if ($("#login").hidden) show(next ?? state);
+  render();
 }
 
 function card(task) {
+  const mine = isMine(task);
+  const fixed = task.locked || !isManaged(task);
   const early = tooEarly(task);
   const blocked = unproved(task).length > 0;
   const button = (textContent, onclick, className = "") => el("button", { type: "button", textContent, onclick, className, disabled: busy.has(task.id) });
   const buttons = [];
-  if (busy.has(task.id)) buttons.push(el("span", { className: "soft", role: "status", textContent: busy.get(task.id) }));
+  if (!mine) {
+    const sent = task.before || task.after || task.steps.some((s) => s.done || s.photo);
+    buttons.push(el("span", { className: "soft", textContent: sent ? "Started" : "Not started yet" }));
+  } else if (busy.has(task.id)) buttons.push(el("span", { className: "soft", role: "status", textContent: busy.get(task.id) }));
   else if (early) buttons.push(el("span", { className: "soft", textContent: `Opens ${when(task.opensAt)}` }));
   else if (task.proof === "none" && task.steps.some((s) => s.needsPhoto && !s.done)) buttons.push(el("span", { className: "soft", textContent: "Steps still need a photo" }));
   else if (task.proof === "none") buttons.push(button("Done", () => change(task, "POST", `tasks/${task.id}/done`), "primary"));
@@ -232,16 +359,22 @@ function card(task) {
     if (needsBefore) buttons.push(button(task.before ? "Retake before photo" : "Take before photo", () => take(task, "photos/before"), "primary"));
     else if (blocked) buttons.push(el("span", { className: "soft", textContent: "Steps still need a photo" }));
     else if (!task.after) buttons.push(button(task.proof === "photo" ? "Take photo" : "Take after photo", () => take(task, "photos/after"), "primary"));
+    else if (task.after.check?.verdict === "pass") buttons.push(el("span", { className: "soft", textContent: "Waiting for the step photos" }));
     else if (task.after.check) {
       buttons.push(button("Take another", () => take(task, "photos/after"), "primary"));
       buttons.push(button("Check again", () => change(task, "POST", `tasks/${task.id}/recheck`)));
     }
   }
-  if (!busy.has(task.id) && !early && (!task.after || task.after.check)) buttons.push(button(task.steps.length ? "Redo steps" : "Break it down", () => breakDown(task)));
+  if (mine && !busy.has(task.id) && !early && !(fixed && task.steps.some((s) => !s.done)) && (!task.after || task.after.check?.verdict === "fail")) buttons.push(button(task.steps.length ? "Redo steps" : "Break it down", () => breakDown(task)));
   const more = [];
-  if (task.repeat) more.push(button("Skip", () => confirm(`Skip "${task.title}" this time?`) && change(task, "POST", `tasks/${task.id}/skip`), "quiet"));
-  more.push(button("Edit", () => edit(task), "quiet"));
-  more.push(button("Delete", () => remove(task), "quiet"));
+  if (mine && !isManaged(task)) more.push(button("Hand back", () => confirm(`Hand "${task.title}" back to ${person(task.creatorId)}?`) && change(task, "POST", `tasks/${task.id}/handback`), "quiet"));
+  if (isManaged(task)) {
+    if (task.locked && !task.unlockAt) more.push(button("Unlock", () => confirm("Unlocking takes 24 hours. Until then the task stays as it is. Start now?") && change(task, "POST", `tasks/${task.id}/unlock`), "quiet"));
+    else more.push(button(task.locked ? "Keep locked" : "Lock", () => (task.locked || confirm(`Lock "${task.title}"? You won't be able to change, skip or delete it until it's done. Unlocking takes 24 hours.`)) && change(task, "POST", `tasks/${task.id}/lock`), "quiet"));
+  }
+  if (task.repeat && !task.locked) more.push(button("Skip", () => confirm(`Skip "${task.title}" this time?`) && change(task, "POST", `tasks/${task.id}/skip`), "quiet"));
+  if (!fixed) more.push(button("Edit", () => edit(task), "quiet"));
+  if (!fixed) more.push(button("Delete", () => remove(task), "quiet"));
 
   return el("article", { className: "task" },
     el("h3", { textContent: task.title }),
@@ -258,13 +391,13 @@ function card(task) {
 
 function closedRow(task, open) {
   const row = el("details", { className: "closed", open },
-    el("summary", {}, el("span", { textContent: task.title }), el("span", { className: "soft", textContent: `${STATUS_TEXT[task.status]} ${when(task.closedAt)}` })),
+    el("summary", {}, el("span", { textContent: task.title }), el("span", { className: "soft", textContent: `${STATUS_TEXT[task.status]}${isMine(task) ? "" : ` by ${person(task.ownerId)}`} ${when(task.closedAt)}` })),
     meta(task),
     task.notes && el("p", { textContent: task.notes }),
     photos(task),
     result(task),
     steps(task),
-    el("div", { className: "buttons" }, el("button", { type: "button", className: "quiet", textContent: "Delete", onclick: () => remove(task) })),
+    isManaged(task) && el("div", { className: "buttons" }, el("button", { type: "button", className: "quiet", textContent: "Delete", onclick: () => remove(task) })),
   );
   row.dataset.id = task.id;
   return row;
@@ -283,35 +416,152 @@ function view(src, alt) {
   $("#viewer").showModal();
 }
 $("#viewer button").onclick = () => $("#viewer").close();
+$("#problems button").onclick = async () => {
+  await Outbox.set("problems", []);
+  showProblems([]);
+};
 
 // ---- Photos ----
 
-/** Shrink a photo to what the model needs. Redrawing it also drops the location and other details phones store. */
-async function shrink(file) {
-  let bitmap;
-  try {
-    bitmap = await createImageBitmap(file, { imageOrientation: "from-image" });
-  } catch {
-    throw new Error("This browser can't open that photo. Try a JPEG or PNG.");
-  }
-  const scale = Math.min(1, 1600 / Math.max(bitmap.width, bitmap.height));
-  const canvas = el("canvas", { width: Math.round(bitmap.width * scale), height: Math.round(bitmap.height * scale) });
-  canvas.getContext("2d").drawImage(bitmap, 0, 0, canvas.width, canvas.height);
-  bitmap.close();
+const LONG_SIDE = 1600;
+
+/** Shrink a picture to what the model needs. Redrawing it also drops the location and other details phones store. */
+async function shrink(picture, width, height) {
+  const scale = Math.min(1, LONG_SIDE / Math.max(width, height));
+  const canvas = el("canvas", { width: Math.round(width * scale), height: Math.round(height * scale) });
+  canvas.getContext("2d").drawImage(picture, 0, 0, canvas.width, canvas.height);
   const blob = await new Promise((done) => canvas.toBlob(done, "image/jpeg", 0.88));
   if (!blob) throw new Error("That photo couldn't be prepared. Try another.");
   return blob;
 }
 
-function take(task, path) {
-  const input = $("#camera");
-  input.value = "";
-  input.onchange = () => {
-    const file = input.files[0];
-    if (file) void during(task, "Sending photo…", async () => api("POST", `tasks/${task.id}/${path}`, await shrink(file)));
-  };
-  input.click();
+/** Whether a picked file looks like a screenshot: by its name, or a PNG the exact size of this screen. */
+function isScreenshot(file, width, height) {
+  if (/screen.?shot|screen.?capture/i.test(file.name)) return true;
+  const sides = [screen.width, screen.height].map((n) => Math.round(n * devicePixelRatio)).sort((a, b) => a - b);
+  const own = [width, height].sort((a, b) => a - b);
+  return file.type === "image/png" && own.every((n, i) => Math.abs(n - sides[i]) <= 2);
 }
+
+const base64url = (buffer) => new Uint8Array(buffer).toBase64({ alphabet: "base64url", omitPadding: true });
+
+/** This device's keys, made on first use. The browser won't hand out the private one, not even to this page. */
+async function deviceKeys() {
+  let keys = await Outbox.get("keys");
+  if (!keys) {
+    keys = await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, false, ["sign", "verify"]);
+    await Outbox.set("keys", keys);
+  }
+  return keys;
+}
+
+/** Sign a photo with where it came from, when, and what it's for. server/signature.ts checks it. */
+async function sign(blob, source, at, path) {
+  const { privateKey, publicKey } = await deviceKeys();
+  const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", await blob.arrayBuffer())).toHex();
+  const message = new TextEncoder().encode(["getitdone-photo-v1", source, at, path, hash].join("\n"));
+  const signature = await crypto.subtle.sign({ name: "ECDSA", hash: "SHA-256" }, privateKey, message);
+  return { "x-source": source, "x-device": base64url(await crypto.subtle.exportKey("raw", publicKey)), "x-signature": base64url(signature) };
+}
+
+const camera = $("#camera");
+const video = $("#camera video");
+const still = $("#still");
+/** What the open camera is for, and the picture waiting to be used. */
+let shot = null;
+let facing = "environment";
+
+async function startCamera() {
+  stopCamera();
+  const forShot = shot;
+  $("#camera-error").textContent = "";
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: facing, width: { ideal: 1920 }, height: { ideal: 1440 } } });
+    // The dialog may have been closed while the browser was asking for permission
+    if (shot !== forShot || !camera.open) return stream.getTracks().forEach((t) => t.stop());
+    video.srcObject = stream;
+    await video.play();
+  } catch {
+    if (shot === forShot) $("#camera-error").textContent = "The camera isn't available. Allow it in your browser's settings, or choose a photo instead.";
+  }
+  cameraButtons();
+}
+function stopCamera() {
+  video.srcObject?.getTracks().forEach((t) => t.stop());
+  video.srcObject = null;
+}
+
+/** Live view: shutter and flip. Picture taken: use it or try again. */
+function cameraButtons() {
+  const taken = Boolean(shot?.blob);
+  video.hidden = taken || !video.srcObject;
+  still.hidden = !taken;
+  $("#shutter").hidden = $("#flip").hidden = taken || !video.srcObject;
+  $("#pick").hidden = taken;
+  $("#use").hidden = $("#retake").hidden = !taken;
+}
+
+function take(task, path) {
+  shot = { task, path: `tasks/${task.id}/${path}`, blob: null, source: null, at: 0 };
+  camera.showModal();
+  cameraButtons();
+  void startCamera();
+}
+
+function hold(blob, source) {
+  Object.assign(shot, { blob, source, at: Date.now() });
+  URL.revokeObjectURL(still.src);
+  still.src = URL.createObjectURL(blob);
+  stopCamera();
+  cameraButtons();
+}
+
+$("#shutter").onclick = async () => {
+  const forShot = shot;
+  const blob = await shrink(video, video.videoWidth, video.videoHeight);
+  if (shot === forShot && camera.open) hold(blob, "camera");
+};
+$("#flip").onclick = () => {
+  facing = facing === "environment" ? "user" : "environment";
+  void startCamera();
+};
+$("#retake").onclick = () => {
+  shot.blob = null;
+  cameraButtons();
+  void startCamera();
+};
+$("#pick").onclick = () => $("#file").click();
+$("#file").onchange = async () => {
+  const file = $("#file").files[0];
+  $("#file").value = "";
+  if (!file || !shot) return;
+  const forShot = shot;
+  try {
+    const bitmap = await createImageBitmap(file, { imageOrientation: "from-image" });
+    const blob = await shrink(bitmap, bitmap.width, bitmap.height);
+    if (shot === forShot && camera.open) hold(blob, isScreenshot(file, bitmap.width, bitmap.height) ? "screenshot" : "existing");
+    bitmap.close();
+  } catch {
+    $("#camera-error").textContent = "This browser can't open that photo. Try a JPEG or PNG.";
+  }
+};
+$("#use").onclick = async () => {
+  const { task, path, blob, source, at } = shot;
+  camera.close();
+  try {
+    await change(task, "POST", path, blob, { at, headers: await sign(blob, source, at, path) });
+  } catch (e) {
+    errors.set(task.id, e.message);
+    render();
+  }
+};
+$("#camera-close").onclick = () => camera.close();
+camera.onclose = () => {
+  shot = null;
+  stopCamera();
+  URL.revokeObjectURL(still.src);
+  still.removeAttribute("src");
+};
 
 // ---- Adding and editing ----
 
@@ -332,6 +582,10 @@ function edit(task) {
     field("repeat").value = task.repeat ?? "";
     field("due").value = task.due ? localValue(new Date(task.due)) : "";
   }
+  const people = state.people.filter((p) => p.id !== state.me);
+  field("ownerId").replaceChildren(new Option("Me", state.me), ...people.map((p) => new Option(p.name, p.id)));
+  field("ownerId").value = task?.ownerId ?? state.me;
+  $("#for").hidden = people.length === 0;
   syncStandard();
   $("#step-rows").replaceChildren(...(task?.steps ?? []).map(stepRow));
   editor.showModal();
@@ -365,6 +619,12 @@ form.addEventListener("change", syncStandard);
 $("#cancel").onclick = () => editor.close();
 $("#new").onclick = () => edit(null);
 
+/** A step that now asks for different proof is a new one, as its old photo doesn't answer it. */
+function editedStep(was, title, needsPhoto) {
+  const same = was && !(needsPhoto && (!was.needsPhoto || was.title !== title));
+  return { id: same ? was.id : crypto.randomUUID(), title, needsPhoto, fromPhoto: was?.fromPhoto ?? false };
+}
+
 form.onsubmit = async (event) => {
   event.preventDefault();
   const dueField = field("due").value;
@@ -372,28 +632,24 @@ form.onsubmit = async (event) => {
   if (repeat && !dueField) return editorError("Pick when it's first due, so it can repeat from then.");
   // An untouched due time keeps its seconds, so saving other changes doesn't restart the repeats
   const untouched = editing?.due && dueField === localValue(new Date(editing.due));
+  const title = field("title").value.trim();
+  if (!title) return editorError("What needs doing?");
   const body = {
-    title: field("title").value,
-    notes: field("notes").value,
+    id: editing?.id ?? crypto.randomUUID(),
+    title,
+    notes: field("notes").value.trim(),
+    ownerId: field("ownerId").value,
     due: untouched ? editing.due : dueField ? new Date(dueField).toISOString() : null,
     repeat,
     proof: field("proof").value,
-    standard: field("standard").value,
+    standard: field("standard").value.trim(),
     steps: [...$("#step-rows").children]
-      .map((row) => ({ id: row.dataset.id, title: $(".title", row).value.trim(), needsPhoto: $("[type=checkbox]", row).checked }))
+      .map((row) => editedStep(editing?.steps.find((s) => s.id === row.dataset.id), $(".title", row).value.trim(), $("[type=checkbox]", row).checked))
       .filter((s) => s.title),
     timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
   };
-  $("#save").disabled = true;
-  try {
-    const next = await api(editing ? "PUT" : "POST", editing ? `tasks/${editing.id}` : "tasks", body);
-    if (editing) errors.delete(editing.id);
-    editor.close();
-    show(next);
-  } catch (e) {
-    editorError(e.message);
-  }
-  $("#save").disabled = false;
+  editor.close();
+  await change(body, editing ? "PUT" : "POST", editing ? `tasks/${editing.id}` : "tasks", body);
 };
 
 $("#suggest").onclick = async () => {
@@ -419,20 +675,45 @@ $("#suggest").onclick = async () => {
   button.textContent = label;
 };
 
-$("#login").onsubmit = async (event) => {
-  event.preventDefault();
-  const login = $("#login");
-  $(".error", login).textContent = "";
-  try {
-    await api("POST", "login", { password: login.elements.password.value });
-    login.reset();
-    await refresh();
-  } catch (e) {
-    $(".error", login).textContent = e.message;
-  }
-};
+// ---- Reminders ----
 
+const reminders = $("#reminders");
+async function showReminders() {
+  // Needs HTTPS and a browser with push messages. On iPhones it only exists once the app is on the home screen.
+  if (!("PushManager" in window) || !navigator.serviceWorker) return;
+  const registration = await navigator.serviceWorker.ready;
+  const subscription = await registration.pushManager.getSubscription();
+  reminders.hidden = false;
+  reminders.textContent = subscription ? "Turn off reminders" : "Turn on reminders";
+  reminders.onclick = async () => {
+    reminders.disabled = true;
+    try {
+      if (subscription) {
+        await api("DELETE", "push", { endpoint: subscription.endpoint });
+        await subscription.unsubscribe();
+      } else {
+        const { publicKey } = await api("GET", "push");
+        const made = await registration.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: publicKey });
+        await api("POST", "push", made.toJSON());
+      }
+    } catch (e) {
+      banner(e.name === "NotAllowedError" ? "Notifications are blocked for this app. Allow them in your browser's settings." : e.message);
+    }
+    reminders.disabled = false;
+    void showReminders();
+  };
+}
+
+// ---- Start ----
+
+window.addEventListener("online", () => void sync());
+window.addEventListener("offline", () => void sync());
 document.addEventListener("visibilitychange", () => {
-  if (!document.hidden && $("#login").hidden) void refresh();
+  if (!document.hidden) void sync();
 });
-void refresh();
+navigator.serviceWorker?.addEventListener("message", () => void sync());
+navigator.serviceWorker?.register("/sw.js").then(showReminders, (e) => console.error("No offline use:", e));
+
+await load();
+render();
+void sync();

@@ -1,0 +1,98 @@
+// Notifications on people's phones and computers, through the browser's push service. The text is encrypted for the
+// device, so that service can't read it.
+
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { generateVAPIDKeys, sendNotification, WebPushError } from "web-push";
+import type { Store, Subscription, Task } from "./store.ts";
+
+export interface Message {
+  title: string;
+  body: string;
+  /** A later message with the same tag replaces the one on screen. */
+  tag: string;
+}
+export interface Push {
+  /** What a browser needs to subscribe to this server. */
+  publicKey: string;
+  /** False when the device has unsubscribed for good. */
+  send(to: Subscription, message: Message): Promise<boolean>;
+}
+
+/** The push services browsers use. The address comes from the client, so the server won't post to just anywhere. */
+const PUSH_HOSTS = /^(fcm\.googleapis\.com|([a-z0-9-]+\.)*push\.services\.mozilla\.com|([a-z0-9-]+\.)*push\.apple\.com|([a-z0-9-]+\.)*notify\.windows\.com)$/;
+export function isPushEndpoint(address: string): boolean {
+  const url = URL.parse(address);
+  return url?.protocol === "https:" && url.port === "" && PUSH_HOSTS.test(url.hostname);
+}
+
+export class WebPush implements Push {
+  #keys: { publicKey: string; privateKey: string };
+  #contact: string;
+
+  constructor(dataDir: string, contact: string) {
+    const path = join(dataDir, "push-keys.json");
+    if (!existsSync(path)) writeFileSync(path, JSON.stringify(generateVAPIDKeys()), { mode: 0o600 });
+    this.#keys = JSON.parse(readFileSync(path, "utf8"));
+    this.#contact = contact;
+  }
+
+  get publicKey(): string {
+    return this.#keys.publicKey;
+  }
+
+  async send(to: Subscription, message: Message): Promise<boolean> {
+    try {
+      await sendNotification(to, JSON.stringify(message), { vapidDetails: { subject: this.#contact, ...this.#keys }, TTL: 12 * 3600, urgency: "high", timeout: 15_000 });
+      return true;
+    } catch (e) {
+      if (e instanceof WebPushError && (e.statusCode === 404 || e.statusCode === 410)) return false;
+      console.error("Couldn't send a notification:", e instanceof WebPushError ? e.statusCode : e);
+      return true;
+    }
+  }
+}
+
+export class Notifier {
+  #store: Store;
+  #push: Push;
+
+  constructor(store: Store, push: Push) {
+    this.#store = store;
+    this.#push = push;
+  }
+
+  async #tell(userId: string, message: Message): Promise<void> {
+    await Promise.all(
+      this.#store.subscriptions(userId).map(async (s) => {
+        if (!(await this.#push.send(s, message))) this.#store.unsubscribe(s.endpoint);
+      }),
+    );
+  }
+
+  /** Tell people about tasks that have just come due. */
+  async due(): Promise<void> {
+    await Promise.all(this.#store.takeDue().map((t) => this.#tell(t.ownerId, { title: t.title, body: "It's due now.", tag: t.id })));
+  }
+
+  async given(task: Task): Promise<void> {
+    if (task.ownerId !== task.creatorId) await this.#tell(task.ownerId, { title: task.title, body: `${this.#name(task.creatorId)} gave you this task.`, tag: task.id });
+  }
+
+  async handedBack(task: Task, by: string): Promise<void> {
+    await this.#tell(task.creatorId, { title: task.title, body: `${this.#name(by)} handed this back to you.`, tag: task.id });
+  }
+
+  async done(task: Task): Promise<void> {
+    if (task.ownerId !== task.creatorId) await this.#tell(task.creatorId, { title: task.title, body: `${this.#name(task.ownerId)} has done this.`, tag: task.id });
+  }
+
+  /** A photo's result, for one that waited long enough that the person has probably put their phone away. */
+  async checked(task: Task, passed: boolean, reason: string): Promise<void> {
+    await this.#tell(task.ownerId, { title: task.title, body: `${passed ? "Photo passed." : "Not done yet."} ${reason}`.slice(0, 300), tag: task.id });
+  }
+
+  #name(userId: string): string {
+    return this.#store.user(userId)?.name ?? "Someone";
+  }
+}

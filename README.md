@@ -9,6 +9,10 @@ A to-do list that checks your work. One small server holds your tasks and photos
 - **Photo checks**: a vision model on your own hardware decides whether your photo meets the standard you wrote.
 - **Before and after checks**: take a photo before you start, and the finished photo is compared with it.
 - **Steps**: "Break it down" splits a task into a checklist. With a before photo, or a finished photo that failed, the steps are about what's in the picture. Any step can ask for its own photo, which has to pass before the task can be finished.
+- **Locked tasks**: a locked task can't be changed, skipped or deleted, only done. Unlocking takes 24 hours.
+- **Several people**: everyone has their own list, and can give tasks to others.
+- **Works offline**: carry on without a connection, photos included. Changes go out when you're back.
+- **Reminders**: a notification when something is due, when you're given a task, or when a slow photo check finishes.
 
 ## Run it
 
@@ -20,7 +24,48 @@ cp .env.example .env   # then edit it
 npm start              # http://localhost:4100
 ```
 
-To use it from your phone, set `APP_PASSWORD` and `HOST=0.0.0.0` in `.env`, then open `http://<server address>:4100`. Traffic is plain HTTP, so away from a network you trust, put it behind HTTPS or a VPN.
+That's for one person on one machine: there's no sign-in, and nothing else can connect.
+
+## Use it from your phone, and with other people
+
+The app is reached through [Tailscale Serve](https://tailscale.com/kb/1312/serve), so only devices on your tailnet can open it. Serve also provides the HTTPS that the camera, offline use and reminders need, and tells the app who is asking, so there are no passwords.
+
+1. Turn on MagicDNS and HTTPS certificates in the Tailscale admin console.
+2. Set `AUTH=tailscale` in `.env` and start the app.
+3. On the same machine, run `sudo tailscale serve --bg 4100`. Don't use Funnel, which opens it to the internet.
+4. Open the address it prints. On a phone, choose "Install app" or "Add to Home Screen" in the browser's menu, then "Turn on reminders" at the bottom of the app.
+
+People need their own Tailscale login with access to this machine. They show up in the app after opening it once. If you used the app without sign-in before, the first person to open it this way takes over those tasks.
+
+The app trusts the name in the `Tailscale-User-Login` header, so it only listens on the machine itself. Other accounts and programs on that machine could still pretend to be someone.
+
+### NixOS
+
+The flake has a package and a module:
+
+```nix
+{
+  imports = [getitdone.nixosModules.default];
+  services.getitdone = {
+    enable = true;
+    visionUrl = "http://192.0.2.1:8080/v1";
+    visionModel = "qwen4:35b-a3b";
+    environmentFile = "/run/secrets/getitdone.env"; # VISION_API_KEY=...
+  };
+}
+```
+
+Data goes in `/var/lib/getitdone`. Then use Tailscale Serve as above. With Caddy and the caddy-tailscale plugin instead, the proxy has to set the headers:
+
+```caddyfile
+tailscale_auth
+reverse_proxy 127.0.0.1:4100 {
+  header_up Tailscale-User-Login {http.auth.user.tailscale_user}
+  header_up Tailscale-User-Name {http.auth.user.tailscale_name}
+}
+```
+
+Use `tailscale_user`, not `tailscale_login`, which leaves out the domain and so can be the same for two people.
 
 ## The vision model
 
@@ -42,9 +87,29 @@ Photos go only to that server. If it's off, they wait, and are checked within a 
 - Steps carry over to the next one, unticked. Steps worked out from a photo don't, as they were about that day's mess.
 - Editing a repeating task changes the ones after it too. Deleting it stops the repeats.
 
+## Giving tasks to others
+
+Pick a person under "For". They do the task; only you can change, lock or delete it. They can hand it back. Nobody else sees the task or its photos. A task with photos can't move to someone else.
+
+## Working offline
+
+After you've opened the app once, it opens without a connection. You can add, edit and finish tasks and take photos. The next run of a repeating task shows up once you're back online. Suggestions and "Break it down" need a connection.
+
+What you did counts from when you did it, so finishing a task in time still counts if it's sent after the deadline. If the server refuses a change, the app says which one and why.
+
+On Android and desktop Chrome, changes can go out after you've closed the app. On iPhones they go out the next time you open it.
+
+## Where photos come from
+
+Each photo is labelled "taken in the app", "screenshot" or "existing photo". Your device signs the label together with the photo, the time and the task, and the server refuses a photo that doesn't match its signature.
+
+That shows a photo wasn't swapped or relabelled on the way. It isn't proof against someone determined: the label is what the app on the device says, a camera can be pointed at a screen, and screenshots are recognised by their name and size, so a renamed or cropped one may be labelled "existing photo". The label doesn't affect the check.
+
 ## Your data
 
-Everything is in `data/` (`DATA_DIR`): one SQLite file and a folder of photos. Back up the whole folder with the server stopped. Photos are shrunk on your device before they're sent, which also removes their location. Deleting a task deletes its photos.
+Everything is in `data/` (`DATA_DIR`): one SQLite file and a folder of photos. Back up the whole folder with the server stopped. Photos are shrunk on your device before they're sent, which also removes their location. Deleting a task deletes its photos. `push-keys.json` identifies the server to push services; without it, everyone has to turn reminders on again.
+
+Reminders travel through your browser's push service (Google, Mozilla, Apple or Microsoft), encrypted so that it can't read them.
 
 ## Work on it
 
@@ -54,4 +119,4 @@ npm test
 npm run check   # types
 ```
 
-`server/schedule.ts` works out due dates, `store.ts` keeps the data, `checker.ts` runs the photo queue, `vision.ts` talks to the model and `app.ts` is the API. The client is plain JavaScript in `public/`, with no build step.
+`server/schedule.ts` works out due dates, `store.ts` keeps the data, `checker.ts` runs the photo queue, `vision.ts` talks to the model, `identity.ts` tells who is asking, `notify.ts` sends reminders and `app.ts` is the API. The client is plain JavaScript in `public/`, with no build step: `outbox.js` holds changes until the server has them, and `sw.js` makes it work offline.

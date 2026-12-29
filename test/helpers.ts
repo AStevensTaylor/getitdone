@@ -2,7 +2,9 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { TestContext } from "node:test";
-import { Store, type TaskInput } from "../server/store.ts";
+import { Checker } from "../server/checker.ts";
+import { Notifier, type Message, type Push } from "../server/notify.ts";
+import { Store, type Subscription, type TaskInput } from "../server/store.ts";
 import type { Image, Job, Verdict, Vision } from "../server/vision.ts";
 
 export const JPEG = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3, 4]);
@@ -17,10 +19,21 @@ export function tempDir(t: TestContext): string {
   return dir;
 }
 
+/** A store with one person, who everything is for unless a test says otherwise. */
+export class OneUserStore extends Store {
+  me = this.signIn("alice@example.com", "Alice").id;
+  override add(task: TaskInput, creatorId = this.me) {
+    return super.add(task, creatorId);
+  }
+  override open(userId = this.me) {
+    return super.open(userId);
+  }
+}
+
 /** A store on a clock the test moves. */
 export function clockStore(t: TestContext, start: string) {
   const clock = { now: Date.parse(start) };
-  const store = new Store(tempDir(t), () => clock.now);
+  const store = new OneUserStore(tempDir(t), () => clock.now);
   t.after(() => store.close());
   return { store, set: (iso: string) => (clock.now = Date.parse(iso)) };
 }
@@ -50,3 +63,15 @@ export class FakeVision implements Vision {
     return { proof: "before_after" as const, standard: "The sink is empty" };
   }
 }
+
+export class FakePush implements Push {
+  publicKey = "key";
+  sent: Array<{ endpoint: string; message: Message }> = [];
+  gone = new Set<string>();
+  async send(to: Subscription, message: Message) {
+    this.sent.push({ endpoint: to.endpoint, message });
+    return !this.gone.has(to.endpoint);
+  }
+}
+export const subscription = (name: string): Subscription => ({ endpoint: `https://fcm.googleapis.com/fcm/send/${name}`, keys: { p256dh: "p", auth: "a" } });
+export const newChecker = (store: Store, vision: Vision) => new Checker(store, vision, new Notifier(store, new FakePush()));

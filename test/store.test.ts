@@ -1,8 +1,7 @@
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
 import { test } from "node:test";
-import { Store } from "../server/store.ts";
-import { clockStore, input, JPEG, tempDir } from "./helpers.ts";
+import { clockStore, input, JPEG, tempDir, OneUserStore } from "./helpers.ts";
 
 const daily = input({ title: "Water the plants", due: "2026-12-01T18:00:00.000Z", repeat: "daily" });
 
@@ -12,7 +11,7 @@ test("a one-off closes once and leaves nothing behind", (t) => {
   assert.equal(store.finish(task.id, "done"), true);
   assert.equal(store.finish(task.id, "done"), false);
   assert.equal(store.open().length, 0);
-  assert.equal(store.closed(10)[0]!.status, "done");
+  assert.equal(store.closed(store.me, 10)[0]!.status, "done");
 });
 
 test("an overdue one-off stays open", (t) => {
@@ -38,14 +37,14 @@ test("a repeat is missed after its grace, and missed runs don't pile up", (t) =>
   store.add(daily);
   set("2026-12-02T05:59:00Z");
   store.sweep();
-  assert.equal(store.closed(10).length, 0);
+  assert.equal(store.closed(store.me, 10).length, 0);
   set("2026-12-02T06:01:00Z");
   store.sweep();
-  assert.equal(store.closed(10)[0]!.status, "missed");
+  assert.equal(store.closed(store.me, 10)[0]!.status, "missed");
   assert.equal(store.open()[0]!.due, "2026-12-02T18:00:00.000Z");
   set("2026-12-09T10:00:00Z");
   store.sweep();
-  assert.equal(store.closed(10).length, 2);
+  assert.equal(store.closed(store.me, 10).length, 2);
   assert.equal(store.open()[0]!.due, "2026-12-09T18:00:00.000Z");
 });
 
@@ -58,7 +57,7 @@ test("a repeat with a photo waiting to be judged isn't missed, and counts from w
   store.sweep();
   assert.equal(store.open()[0]!.id, task.id);
   store.finish(task.id, "done", sent);
-  assert.equal(store.closed(1)[0]!.closedAt, "2026-12-01T17:00:00.000Z");
+  assert.equal(store.closed(store.me, 1)[0]!.closedAt, "2026-12-01T17:00:00.000Z");
   // Not one that had already run out while the photo waited
   assert.equal(store.open()[0]!.due, "2026-12-04T18:00:00.000Z");
 });
@@ -88,7 +87,7 @@ test("a repeat can be turned into a one-off", (t) => {
 
 test("deleting a task ends its repeats and deletes its photos from disk", (t) => {
   const dir = tempDir(t);
-  const store = new Store(dir);
+  const store = new OneUserStore(dir);
   t.after(() => store.close());
   const task = store.add({ ...daily, proof: "photo" });
   const photo = store.addPhoto(task.id, "after", "image/jpeg", JPEG);

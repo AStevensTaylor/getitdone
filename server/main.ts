@@ -2,6 +2,8 @@ import { mkdirSync } from "node:fs";
 import { resolve } from "node:path";
 import { createApp } from "./app.ts";
 import { Checker } from "./checker.ts";
+import type { AuthMode } from "./identity.ts";
+import { Notifier, WebPush } from "./notify.ts";
 import { Store } from "./store.ts";
 import { LocalVision } from "./vision.ts";
 
@@ -9,10 +11,15 @@ const env = process.env;
 const host = env.HOST || "127.0.0.1";
 const port = Number(env.PORT || 4100);
 const dataDir = resolve(env.DATA_DIR || "data");
-const password = env.APP_PASSWORD || undefined;
+const auth = (env.AUTH || "local") as AuthMode;
 
-if (!password && !["127.0.0.1", "localhost", "::1"].includes(host)) {
-  console.error("Set APP_PASSWORD before opening the app to other devices (HOST is not this machine only).");
+if (auth !== "local" && auth !== "tailscale") {
+  console.error("AUTH must be local or tailscale.");
+  process.exit(1);
+}
+// Anyone who can reach the port directly could claim to be anybody, so only Tailscale Serve, on this machine, may
+if (!["127.0.0.1", "localhost", "::1"].includes(host)) {
+  console.error("HOST must be this machine only. To reach the app from other devices, use Tailscale Serve (see the README).");
   process.exit(1);
 }
 
@@ -24,12 +31,15 @@ const vision = new LocalVision({
   effort: env.VISION_EFFORT ?? "low",
   ...(env.VISION_API_KEY ? { apiKey: env.VISION_API_KEY } : {}),
 });
-const checker = new Checker(store, vision);
-const server = createApp({ store, checker, vision, dataDir, ...(password ? { password } : {}) });
+const push = new WebPush(dataDir, env.PUSH_CONTACT || "mailto:admin@example.com");
+const notifier = new Notifier(store, push);
+const checker = new Checker(store, vision, notifier);
+const server = createApp({ store, checker, vision, notifier, push, auth });
 
-// Every minute: close repeats that ran out of time, and retry photos that waited for the model
+// Every minute: close repeats that ran out of time, send reminders, and retry photos that waited for the model
 const tick = () => {
   store.sweep();
+  void notifier.due();
   void checker.run();
 };
 tick();

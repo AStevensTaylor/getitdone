@@ -1,9 +1,10 @@
-// Tasks, photos and check results, in one SQLite file with the photos beside it.
+// People, tasks, photos and check results, in one SQLite file with the photos beside it.
 
 import { DatabaseSync } from "node:sqlite";
 import { randomUUID } from "node:crypto";
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import type { Signature, Source } from "./signature.ts";
 import { graceMs, nextDue, type Repeat } from "./schedule.ts";
 
 export const PROOFS = ["none", "photo", "before_after"] as const;
@@ -13,8 +14,24 @@ export type Status = "open" | "done" | "missed" | "skipped";
 export type PhotoKind = "before" | "after" | "step";
 export type MediaType = "image/jpeg" | "image/png" | "image/webp";
 
+/** The one user of a server without sign-in. */
+export const LOCAL_LOGIN = "local";
+
+export interface User {
+  id: string;
+  login: string;
+  name: string;
+}
+
+/** A device that wants notifications, as its browser describes it. */
+export interface Subscription {
+  endpoint: string;
+  keys: { p256dh: string; auth: string };
+}
+
 /** The fields a person fills in. */
 export interface TaskInput {
+  id?: string | undefined;
   title: string;
   notes: string;
   due: string | null;
@@ -22,16 +39,20 @@ export interface TaskInput {
   standard: string;
   repeat: Repeat | null;
   timeZone: string;
+  /** Who is to do it. Left out: the person adding it, or whoever has it now. */
+  ownerId?: string | undefined;
   /** Left out: keep the ones the task has. */
   steps?: StepInput[];
 }
 
 export interface StepInput {
-  /** The step this changes. Left out: a new step. */
+  /** The step this changes, or the id for a new one. */
   id?: string | undefined;
   title: string;
   /** It's ticked by a photo that passes, not by hand. */
   needsPhoto: boolean;
+  /** For a new step: see Step. */
+  fromPhoto?: boolean;
 }
 
 export interface Step {
@@ -43,10 +64,18 @@ export interface Step {
   fromPhoto: boolean;
 }
 
-export interface Task extends Omit<TaskInput, "timeZone" | "steps"> {
+export interface Task extends Omit<TaskInput, "id" | "timeZone" | "steps" | "ownerId"> {
   id: string;
+  /** Who does it. */
+  ownerId: string;
+  /** Who added it, and so decides what it asks for. */
+  creatorId: string;
   steps: Step[];
   seriesId: string | null;
+  /** It can't be changed, skipped or deleted. */
+  locked: boolean;
+  /** When a lock that's on its way out ends. */
+  unlockAt: string | null;
   /** A repeating task can't be done before this: the due time of the one before it. */
   opensAt: string | null;
   status: Status;
@@ -59,6 +88,8 @@ export interface Photo {
   taskId: string;
   stepId: string | null;
   kind: PhotoKind;
+  /** Null: the device didn't sign it, so there's no telling. */
+  source: Source | null;
   mediaType: MediaType;
   createdAt: string;
 }
@@ -80,20 +111,33 @@ export interface TaskView extends Omit<Task, "steps"> {
 }
 
 const SCHEMA = `
+CREATE TABLE IF NOT EXISTS users (
+  id TEXT PRIMARY KEY, login TEXT NOT NULL UNIQUE, name TEXT NOT NULL
+) STRICT;
+-- Changes already made, so that one sent twice only counts once
+CREATE TABLE IF NOT EXISTS ops (
+  id TEXT NOT NULL, userId TEXT NOT NULL, at TEXT NOT NULL, PRIMARY KEY (id, userId)
+) STRICT;
+CREATE TABLE IF NOT EXISTS subscriptions (
+  endpoint TEXT PRIMARY KEY, userId TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, p256dh TEXT NOT NULL, auth TEXT NOT NULL
+) STRICT;
 CREATE TABLE IF NOT EXISTS series (
   id TEXT PRIMARY KEY, repeat TEXT NOT NULL, start TEXT NOT NULL, timeZone TEXT NOT NULL
 ) STRICT;
 CREATE TABLE IF NOT EXISTS tasks (
   id TEXT PRIMARY KEY, seriesId TEXT REFERENCES series(id) ON DELETE SET NULL,
   title TEXT NOT NULL, notes TEXT NOT NULL, due TEXT, opensAt TEXT, proof TEXT NOT NULL, standard TEXT NOT NULL,
-  status TEXT NOT NULL DEFAULT 'open', createdAt TEXT NOT NULL, closedAt TEXT, steps TEXT NOT NULL DEFAULT '[]'
+  status TEXT NOT NULL DEFAULT 'open', createdAt TEXT NOT NULL, closedAt TEXT, steps TEXT NOT NULL DEFAULT '[]',
+  ownerId TEXT, creatorId TEXT, reminded INTEGER NOT NULL DEFAULT 0,
+  locked INTEGER NOT NULL DEFAULT 0, unlockAt TEXT
 ) STRICT;
 CREATE INDEX IF NOT EXISTS tasks_status ON tasks(status, closedAt);
 -- At most one open occurrence of a repeating task
 CREATE UNIQUE INDEX IF NOT EXISTS tasks_one_open ON tasks(seriesId) WHERE status = 'open';
 CREATE TABLE IF NOT EXISTS photos (
   id TEXT PRIMARY KEY, taskId TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
-  kind TEXT NOT NULL, mediaType TEXT NOT NULL, createdAt TEXT NOT NULL, stepId TEXT
+  kind TEXT NOT NULL, mediaType TEXT NOT NULL, createdAt TEXT NOT NULL, stepId TEXT,
+  source TEXT, signature TEXT
 ) STRICT;
 CREATE INDEX IF NOT EXISTS photos_task ON photos(taskId, kind);
 CREATE TABLE IF NOT EXISTS checks (
@@ -106,17 +150,17 @@ CREATE INDEX IF NOT EXISTS checks_photo ON checks(photoId);
 const SELECT_TASK = "SELECT t.*, s.repeat FROM tasks t LEFT JOIN series s ON s.id = t.seriesId";
 
 const asTask = (row: unknown): Task => {
-  const r = row as Omit<Task, "steps"> & { steps: string };
-  return { ...r, steps: JSON.parse(r.steps) as Step[] };
+  const { reminded: _, ...r } = row as Omit<Task, "steps" | "locked"> & { steps: string; reminded: number; locked: number };
+  return { ...r, locked: r.locked === 1, steps: JSON.parse(r.steps) as Step[] };
 };
-const newStep = ({ title, needsPhoto }: StepInput, fromPhoto = false): Step => ({ id: randomUUID(), title, needsPhoto, done: false, fromPhoto });
+const newStep = ({ id, title, needsPhoto }: StepInput, fromPhoto = false): Step => ({ id: id ?? randomUUID(), title, needsPhoto, done: false, fromPhoto });
 
 /** The steps after an edit. One that now asks for different proof starts again, as its old photo doesn't answer it. */
 function editSteps(old: Step[], edited: StepInput[]): Step[] {
   return edited.map((e) => {
     const was = old.find((s) => s.id === e.id);
-    if (!was) return newStep(e);
-    if (e.needsPhoto && (!was.needsPhoto || was.title !== e.title)) return newStep(e, was.fromPhoto);
+    if (!was) return newStep(e, e.fromPhoto);
+    if (e.needsPhoto && (!was.needsPhoto || was.title !== e.title)) return newStep({ ...e, id: undefined }, was.fromPhoto);
     return { ...was, title: e.title, needsPhoto: e.needsPhoto };
   });
 }
@@ -125,6 +169,7 @@ export class Store {
   #db: DatabaseSync;
   #photoDir: string;
   #now: () => number;
+  #inTx = false;
 
   constructor(dir: string, now: () => number = Date.now) {
     this.#photoDir = join(dir, "photos");
@@ -135,6 +180,14 @@ export class Store {
     // Databases from before tasks had steps
     this.#addColumn("tasks", "steps", "TEXT NOT NULL DEFAULT '[]'");
     this.#addColumn("photos", "stepId", "TEXT");
+    // And from before there were several people: the first to sign in gets the tasks (see signIn)
+    this.#addColumn("tasks", "ownerId", "TEXT");
+    this.#addColumn("tasks", "creatorId", "TEXT");
+    this.#addColumn("tasks", "reminded", "INTEGER NOT NULL DEFAULT 0");
+    this.#addColumn("tasks", "locked", "INTEGER NOT NULL DEFAULT 0");
+    this.#addColumn("tasks", "unlockAt", "TEXT");
+    this.#addColumn("photos", "source", "TEXT");
+    this.#addColumn("photos", "signature", "TEXT");
     this.#now = now;
   }
 
@@ -151,8 +204,11 @@ export class Store {
     return new Date(this.#now()).toISOString();
   }
 
+  /** Do all of `fn` or nothing. Inside another transaction it's part of that one. */
   #tx<T>(fn: () => T): T {
+    if (this.#inTx) return fn();
     this.#db.exec("BEGIN IMMEDIATE");
+    this.#inTx = true;
     try {
       const out = fn();
       this.#db.exec("COMMIT");
@@ -160,11 +216,72 @@ export class Store {
     } catch (e) {
       this.#db.exec("ROLLBACK");
       throw e;
+    } finally {
+      this.#inTx = false;
     }
+  }
+
+  /** The user with this login, added on their first visit. */
+  signIn(login: string, name: string): User {
+    const known = this.#db.prepare("SELECT * FROM users WHERE login = ?").get(login) as unknown as User | undefined;
+    if (known && known.name === name) return known;
+    return this.#tx(() => {
+      const users = this.users();
+      // The app was used without sign-in until now: this is the same person, so they keep their tasks
+      const before = known ?? (users.length === 1 && users[0]!.login === LOCAL_LOGIN ? users[0] : undefined);
+      const id = before?.id ?? randomUUID();
+      if (before) this.#db.prepare("UPDATE users SET login = ?, name = ? WHERE id = ?").run(login, name, id);
+      else {
+        this.#db.prepare("INSERT INTO users (id, login, name) VALUES (?, ?, ?)").run(id, login, name);
+        this.#db.prepare("UPDATE tasks SET ownerId = ?, creatorId = ? WHERE ownerId IS NULL").run(id, id);
+      }
+      return { id, login, name };
+    });
+  }
+
+  user(id: string): User | null {
+    return (this.#db.prepare("SELECT * FROM users WHERE id = ?").get(id) as unknown as User | undefined) ?? null;
+  }
+
+  users(): User[] {
+    return this.#db.prepare("SELECT * FROM users ORDER BY name").all() as unknown as User[];
+  }
+
+  subscribe(userId: string, s: Subscription): void {
+    // A device belongs to whoever signed in on it last
+    this.#db.prepare("INSERT OR REPLACE INTO subscriptions (endpoint, userId, p256dh, auth) VALUES (?, ?, ?, ?)").run(s.endpoint, userId, s.keys.p256dh, s.keys.auth);
+  }
+
+  unsubscribe(endpoint: string): void {
+    this.#db.prepare("DELETE FROM subscriptions WHERE endpoint = ?").run(endpoint);
+  }
+
+  subscriptions(userId: string): Subscription[] {
+    const rows = this.#db.prepare("SELECT endpoint, p256dh, auth FROM subscriptions WHERE userId = ?").all(userId) as Array<{ endpoint: string; p256dh: string; auth: string }>;
+    return rows.map(({ endpoint, p256dh, auth }) => ({ endpoint, keys: { p256dh, auth } }));
+  }
+
+  /**
+   * Tasks that have come due and that nobody has been told about, each given out once. Leaves out those that came due
+   * long ago, while the server was off, and those with a photo already in.
+   */
+  takeDue(): Task[] {
+    return this.#tx(() => {
+      const rows = this.#db.prepare(`${SELECT_TASK} WHERE t.status = 'open' AND t.reminded = 0 AND t.due <= ?`).all(this.#iso()).map(asTask);
+      for (const t of rows) this.#db.prepare("UPDATE tasks SET reminded = 1 WHERE id = ?").run(t.id);
+      const sent = new Set(this.waitingPhotos().filter((p) => p.kind === "after").map((p) => p.taskId));
+      return rows.filter((t) => t.ownerId && !sent.has(t.id) && this.#now() - Date.parse(t.due!) < 6 * 3_600_000);
+    });
   }
 
   get(id: string): Task | null {
     const row = this.#db.prepare(`${SELECT_TASK} WHERE t.id = ?`).get(id);
+    return row ? asTask(row) : null;
+  }
+
+  /** The open run of a repeating task. */
+  openRun(seriesId: string): Task | null {
+    const row = this.#db.prepare(`${SELECT_TASK} WHERE t.seriesId = ? AND t.status = 'open'`).get(seriesId);
     return row ? asTask(row) : null;
   }
 
@@ -177,20 +294,28 @@ export class Store {
     return { ...task, steps, before: latest("before"), after: latest("after") };
   }
 
-  open(): TaskView[] {
-    const rows = this.#db.prepare(`${SELECT_TASK} WHERE t.status = 'open' ORDER BY t.due IS NULL, t.due, t.createdAt`).all();
+  /** Open tasks this person is to do. */
+  open(userId: string): TaskView[] {
+    const rows = this.#db.prepare(`${SELECT_TASK} WHERE t.status = 'open' AND t.ownerId = ? ORDER BY t.due IS NULL, t.due, t.createdAt`).all(userId);
     return rows.map((r) => this.view(asTask(r)));
   }
 
-  closed(limit: number): TaskView[] {
-    const rows = this.#db.prepare(`${SELECT_TASK} WHERE t.status <> 'open' ORDER BY t.closedAt DESC LIMIT ?`).all(limit);
+  /** Open tasks this person gave to others. */
+  given(userId: string): TaskView[] {
+    const rows = this.#db.prepare(`${SELECT_TASK} WHERE t.status = 'open' AND t.creatorId = ? AND t.ownerId <> t.creatorId ORDER BY t.due IS NULL, t.due, t.createdAt`).all(userId);
     return rows.map((r) => this.view(asTask(r)));
   }
 
-  add(input: TaskInput): Task {
+  /** Closed tasks this person did or gave, latest first. */
+  closed(userId: string, limit: number): TaskView[] {
+    const rows = this.#db.prepare(`${SELECT_TASK} WHERE t.status <> 'open' AND (t.ownerId = ? OR t.creatorId = ?) ORDER BY t.closedAt DESC LIMIT ?`).all(userId, userId, limit);
+    return rows.map((r) => this.view(asTask(r)));
+  }
+
+  add(input: TaskInput, creatorId: string): Task {
     return this.#tx(() => {
       const seriesId = input.repeat && input.due ? this.#addSeries(input.repeat, input.due, input.timeZone) : null;
-      return this.#insert({ ...input, seriesId, opensAt: null, steps: editSteps([], input.steps ?? []) });
+      return this.#insert({ ...input, id: input.id ?? randomUUID(), ownerId: input.ownerId ?? creatorId, creatorId, seriesId, opensAt: null, locked: false, unlockAt: null, steps: editSteps([], input.steps ?? []) });
     });
   }
 
@@ -200,11 +325,11 @@ export class Store {
     return id;
   }
 
-  #insert(t: Pick<Task, "title" | "notes" | "due" | "proof" | "standard" | "seriesId" | "opensAt" | "steps">): Task {
-    const id = randomUUID();
+  #insert(t: Pick<Task, "id" | "title" | "notes" | "due" | "proof" | "standard" | "seriesId" | "opensAt" | "steps" | "ownerId" | "creatorId" | "locked" | "unlockAt">): Task {
+    const { id } = t;
     this.#db
-      .prepare("INSERT INTO tasks (id, seriesId, title, notes, due, opensAt, proof, standard, createdAt, steps) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
-      .run(id, t.seriesId, t.title, t.notes, t.due, t.opensAt, t.proof, t.standard, this.#iso(), JSON.stringify(t.steps));
+      .prepare("INSERT INTO tasks (id, seriesId, title, notes, due, opensAt, proof, standard, createdAt, steps, ownerId, creatorId, locked, unlockAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
+      .run(id, t.seriesId, t.title, t.notes, t.due, t.opensAt, t.proof, t.standard, this.#iso(), JSON.stringify(t.steps), t.ownerId, t.creatorId, t.locked ? 1 : 0, t.unlockAt);
     return this.get(id)!;
   }
 
@@ -221,21 +346,40 @@ export class Store {
         opensAt = null;
       }
       this.#db
-        .prepare("UPDATE tasks SET seriesId = ?, title = ?, notes = ?, due = ?, opensAt = ?, proof = ?, standard = ?, steps = ? WHERE id = ?")
-        .run(seriesId, input.title, input.notes, input.due, opensAt, input.proof, input.standard, JSON.stringify(input.steps ? editSteps(task.steps, input.steps) : task.steps), id);
+        .prepare("UPDATE tasks SET seriesId = ?, title = ?, notes = ?, due = ?, opensAt = ?, proof = ?, standard = ?, steps = ?, ownerId = ?, reminded = reminded AND due IS ? WHERE id = ?")
+        .run(seriesId, input.title, input.notes, input.due, opensAt, input.proof, input.standard, JSON.stringify(input.steps ? editSteps(task.steps, input.steps) : task.steps), input.ownerId ?? task.ownerId, input.due, id);
       return this.get(id);
     });
+  }
+
+  /** Lock an open task, for good or until `unlockAt`. */
+  lock(id: string, unlockAt: string | null = null): void {
+    this.#db.prepare("UPDATE tasks SET locked = 1, unlockAt = ? WHERE id = ? AND status = 'open'").run(unlockAt, id);
+  }
+
+  /** End the locks whose time has come. */
+  #endLocks(): void {
+    this.#db.prepare("UPDATE tasks SET locked = 0, unlockAt = NULL WHERE unlockAt <= ?").run(this.#iso());
+  }
+
+  /** Give a task back to the person who added it. */
+  handBack(id: string): void {
+    this.#db.prepare("UPDATE tasks SET ownerId = creatorId WHERE id = ? AND status = 'open'").run(id);
+  }
+
+  hasPhotos(taskId: string): boolean {
+    return this.#db.prepare("SELECT 1 FROM photos WHERE taskId = ?").get(taskId) !== undefined;
   }
 
   #saveSteps(id: string, steps: Step[]): void {
     this.#db.prepare("UPDATE tasks SET steps = ? WHERE id = ?").run(JSON.stringify(steps), id);
   }
 
-  /** Tick or untick a step of an open task. */
+  /** Tick or untick a step. */
   tickStep(id: string, stepId: string, done: boolean): boolean {
     return this.#tx(() => {
       const task = this.get(id);
-      if (task?.status !== "open" || !task.steps.some((s) => s.id === stepId)) return false;
+      if (!task || (task.status !== "open" && task.status !== "missed") || !task.steps.some((s) => s.id === stepId)) return false;
       this.#saveSteps(id, task.steps.map((s) => (s.id === stepId ? { ...s, done } : s)));
       return true;
     });
@@ -246,32 +390,58 @@ export class Store {
     return this.#tx(() => {
       const task = this.get(id);
       if (task?.status !== "open") return false;
-      this.#saveSteps(id, [...task.steps.filter((s) => s.done), ...steps.map((s) => newStep(s, fromPhoto))]);
+      this.#saveSteps(id, [...task.steps.filter((s) => s.done), ...steps.map((s) => newStep({ ...s, id: undefined }, fromPhoto))]);
       return true;
+    });
+  }
+
+  /**
+   * Whether a task was open at that time. A missed one still was until it was closed as missed: the work may only be
+   * reaching us now, from a device that was offline.
+   */
+  wasOpen(task: Task, at: number): boolean {
+    return task.status === "open" || (task.status === "missed" && at < Date.parse(task.closedAt!));
+  }
+
+  hasOp(id: string, userId: string): boolean {
+    return this.#db.prepare("SELECT 1 FROM ops WHERE id = ? AND userId = ?").get(id, userId) !== undefined;
+  }
+
+  /** Make a change and remember that it was made, together. Does nothing if it was made before. */
+  once(op: string | null, userId: string, fn: () => void): void {
+    this.#tx(() => {
+      if (op !== null) {
+        if (this.hasOp(op, userId)) return;
+        this.#db.prepare("INSERT INTO ops (id, userId, at) VALUES (?, ?, ?)").run(op, userId, this.#iso());
+        this.#db.prepare("DELETE FROM ops WHERE at < ?").run(new Date(this.#now() - 90 * 24 * 3_600_000).toISOString());
+      }
+      fn();
     });
   }
 
   /** Close an open task, and add the next occurrence if it repeats. False if it was closed already. */
   finish(id: string, status: Exclude<Status, "open">, at = this.#now()): boolean {
     return this.#tx(() => {
-      const closed = this.#db.prepare("UPDATE tasks SET status = ?, closedAt = ? WHERE id = ? AND status = 'open'").run(status, new Date(at).toISOString(), id);
-      if (!closed.changes) return false;
-      const task = this.get(id)!;
-      if (task.seriesId && task.due) {
+      const task = this.get(id);
+      if (!task || !this.wasOpen(task, at)) return false;
+      this.#db.prepare("UPDATE tasks SET status = ?, closedAt = ? WHERE id = ?").run(status, new Date(at).toISOString(), id);
+      // Closing it as missed already added the next one
+      if (task.status === "open" && task.seriesId && task.due) {
         const s = this.#db.prepare("SELECT start, timeZone, repeat FROM series WHERE id = ?").get(task.seriesId) as { start: string; timeZone: string; repeat: Repeat };
         // The next one that can still be done: runs that went by meanwhile are not piled up
         const due = nextDue(s.start, s.timeZone, s.repeat, Math.max(Date.parse(task.due), at, this.#now() - graceMs(s.repeat)));
-        this.#insert({ ...task, due, opensAt: task.due, steps: task.steps.filter((s) => !s.fromPhoto).map((s) => newStep(s)) });
+        this.#insert({ ...task, id: randomUUID(), due, opensAt: task.due, steps: task.steps.filter((s) => !s.fromPhoto).map((s) => newStep({ ...s, id: undefined })) });
       }
       return true;
     });
   }
 
   /**
-   * Close repeating tasks whose time has run out, except those with a photo still waiting to be judged. One-off tasks
+   * End locks that are due to, and close repeating tasks whose time has run out, except those with a photo still waiting to be judged. One-off tasks
    * stay open, overdue, until they're dealt with.
    */
   sweep(): void {
+    this.#endLocks();
     const rows = this.#db.prepare(`${SELECT_TASK} WHERE t.status = 'open' AND t.seriesId IS NOT NULL AND t.due < ?`).all(this.#iso()) as unknown as Task[];
     const waiting = new Set(this.waitingPhotos().filter((p) => p.kind !== "before").map((p) => p.taskId));
     for (const t of rows) {
@@ -297,10 +467,10 @@ export class Store {
     return join(this.#photoDir, photoId);
   }
 
-  addPhoto(taskId: string, kind: PhotoKind, mediaType: MediaType, bytes: Uint8Array, stepId: string | null = null): Photo {
-    const photo: Photo = { id: randomUUID(), taskId, stepId, kind, mediaType, createdAt: this.#iso() };
+  addPhoto(taskId: string, kind: PhotoKind, mediaType: MediaType, bytes: Uint8Array, stepId: string | null = null, at = this.#now(), signature: Signature | null = null): Photo {
+    const photo: Photo = { id: randomUUID(), taskId, stepId, kind, source: signature?.source ?? null, mediaType, createdAt: new Date(at).toISOString() };
     writeFileSync(this.#path(photo.id), bytes, { mode: 0o600 });
-    this.#db.prepare("INSERT INTO photos (id, taskId, stepId, kind, mediaType, createdAt) VALUES (?, ?, ?, ?, ?, ?)").run(photo.id, taskId, stepId, kind, mediaType, photo.createdAt);
+    this.#db.prepare("INSERT INTO photos (id, taskId, stepId, kind, source, signature, mediaType, createdAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?)").run(photo.id, taskId, stepId, kind, photo.source, signature && JSON.stringify(signature), mediaType, photo.createdAt);
     return photo;
   }
 
@@ -308,12 +478,15 @@ export class Store {
     return this.#db.prepare("SELECT 1 FROM photos WHERE id = ?").get(id) !== undefined;
   }
 
-  /** Photos to check, oldest first: the latest of each kind that an open task needs and that has no result. */
+  /**
+   * Photos to check, oldest first: the latest of each kind that a task needs and that has no result. That includes
+   * missed tasks, as a photo taken in time may arrive late.
+   */
   waitingPhotos(): Photo[] {
     const rows = this.#db
       .prepare(
         `SELECT p.* FROM photos p JOIN tasks t ON t.id = p.taskId
-         WHERE t.status = 'open' AND CASE p.kind
+         WHERE t.status IN ('open', 'missed') AND CASE p.kind
              WHEN 'before' THEN t.proof = 'before_after'
              WHEN 'after' THEN t.proof <> 'none'
              ELSE EXISTS (SELECT 1 FROM json_each(t.steps) s WHERE s.value ->> 'id' = p.stepId AND s.value ->> 'needsPhoto' AND NOT s.value ->> 'done')
@@ -337,7 +510,7 @@ export class Store {
   }
 
   #latestPhoto(taskId: string, kind: PhotoKind, stepId: string | null): Photo | null {
-    return (this.#db.prepare("SELECT * FROM photos WHERE taskId = ? AND kind = ? AND stepId IS ? ORDER BY rowid DESC LIMIT 1").get(taskId, kind, stepId) as unknown as Photo | undefined) ?? null;
+    return (this.#db.prepare("SELECT id, taskId, stepId, kind, source, mediaType, createdAt FROM photos WHERE taskId = ? AND kind = ? AND stepId IS ? ORDER BY rowid DESC LIMIT 1").get(taskId, kind, stepId) as unknown as Photo | undefined) ?? null;
   }
 
   addCheck(photoId: string, check: Omit<Check, "createdAt">): void {

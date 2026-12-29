@@ -1,19 +1,22 @@
-// The HTTP side: the API, the sign-in, and the app's own files.
+// The HTTP side: the API and the app's own files.
 
-import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { join } from "node:path";
 import { z } from "zod";
 import type { Checker } from "./checker.ts";
+import { identify, type AuthMode } from "./identity.ts";
+import { isPushEndpoint, type Notifier, type Push } from "./notify.ts";
+import { isSigned, SOURCES, type Signature, type Source } from "./signature.ts";
 import { isTimeZone, REPEATS } from "./schedule.ts";
-import { PROOFS, type MediaType, type PhotoKind, type Store, type Task } from "./store.ts";
+import { PROOFS, type MediaType, type PhotoKind, type Store, type Task, type TaskInput, type User } from "./store.ts";
 import { NoAnswer, VisionUnavailable, type Vision } from "./vision.ts";
 
 const MB = 1024 * 1024;
 const MAX_PHOTO = 12 * MB;
-const COOKIE = "getitdone";
-const YEAR = 365 * 24 * 3600;
+
+/** How long unlocking takes. Long enough that putting a task off can't be a spur-of-the-moment thing. */
+const UNLOCK_MS = 24 * 3_600_000;
 
 class HttpError extends Error {
   status: number;
@@ -25,6 +28,8 @@ class HttpError extends Error {
 
 const TaskBody = z
   .object({
+    /** Chosen by the device, so work done offline can refer to a task the server hasn't seen. */
+    id: z.uuid().optional(),
     title: z.string().trim().min(1, "What needs doing?").max(120),
     notes: z.string().trim().max(1000).default(""),
     due: z.iso.datetime({ offset: true }).transform((d) => new Date(d).toISOString()).nullable().default(null),
@@ -32,15 +37,20 @@ const TaskBody = z
     standard: z.string().trim().max(500).default(""),
     repeat: z.enum(REPEATS).nullable().default(null),
     timeZone: z.string().refine(isTimeZone, "Unknown time zone"),
+    ownerId: z.string().optional(),
     steps: z
-      .array(z.object({ id: z.string().optional(), title: z.string().trim().min(1).max(200), needsPhoto: z.boolean().default(false) }))
+      .array(z.object({ id: z.uuid().optional(), title: z.string().trim().min(1).max(200), needsPhoto: z.boolean().default(false), fromPhoto: z.boolean().default(false) }))
       .max(50, "That's too many steps.")
       .optional(),
   })
   .refine((t) => !t.repeat || t.due, "A repeating task needs a due time");
 const SuggestBody = z.object({ title: z.string().trim().min(1, "What needs doing?").max(120), notes: z.string().trim().max(1000).default("") });
 const TickBody = z.object({ done: z.boolean() });
-const LoginBody = z.object({ password: z.string().max(1000) });
+const SubscribeBody = z.object({
+  endpoint: z.string().max(2000).refine(isPushEndpoint, "This browser's push service isn't supported."),
+  keys: z.object({ p256dh: z.string().max(200), auth: z.string().max(100) }),
+});
+const UnsubscribeBody = z.object({ endpoint: z.string().max(2000) });
 
 const ROOT = join(import.meta.dirname, "..");
 const FILES: Record<string, [path: string, type: string]> = {
@@ -48,7 +58,11 @@ const FILES: Record<string, [path: string, type: string]> = {
   "/app.js": ["public/app.js", "text/javascript; charset=utf-8"],
   "/style.css": ["public/style.css", "text/css; charset=utf-8"],
   "/manifest.webmanifest": ["public/manifest.webmanifest", "application/manifest+json"],
+  "/outbox.js": ["public/outbox.js", "text/javascript; charset=utf-8"],
+  "/sw.js": ["public/sw.js", "text/javascript; charset=utf-8"],
   "/icon.svg": ["assets/icon.svg", "image/svg+xml"],
+  "/icon-192.png": ["assets/icon-192.png", "image/png"],
+  "/icon-512.png": ["assets/icon-512.png", "image/png"],
 };
 
 async function readBody(req: IncomingMessage, limit: number): Promise<Buffer> {
@@ -75,6 +89,23 @@ async function readJson<T extends z.ZodType>(req: IncomingMessage, schema: T): P
   return r.data;
 }
 
+/** When the person did this. A device that was offline sends it along later. */
+function actionTime(req: IncomingMessage): number {
+  const at = Number(req.headers["x-at"]);
+  const now = Date.now();
+  return at > now - 60 * 24 * 3_600_000 && at < now ? at : now;
+}
+
+/** The signature a photo came with. None is allowed, and leaves its source unknown. A wrong one isn't. */
+function readSignature(req: IncomingMessage, path: string, photo: Buffer): Signature | null {
+  const header = (name: string) => String(req.headers[name] ?? "");
+  const source = header("x-source") as Source;
+  if (!source) return null;
+  const s: Signature = { source, at: header("x-at"), path, device: header("x-device"), signature: header("x-signature") };
+  if (!SOURCES.includes(source) || !isSigned(s, photo)) throw new HttpError(400, "This photo's signature doesn't match it.");
+  return s;
+}
+
 /** The type a photo really is, from its first bytes. */
 function sniff(b: Buffer): MediaType | null {
   if (b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff) return "image/jpeg";
@@ -83,75 +114,73 @@ function sniff(b: Buffer): MediaType | null {
   return null;
 }
 
-/** A sign-in cookie value that stops working when the password changes. */
-function sessionToken(dataDir: string, password: string): string {
-  const path = join(dataDir, "secret");
-  if (!existsSync(path)) writeFileSync(path, randomBytes(32).toString("hex"), { mode: 0o600 });
-  return createHmac("sha256", readFileSync(path, "utf8")).update(password).digest("hex");
-}
-
-const equal = (a: string, b: string) => {
-  const hash = (s: string) => createHmac("sha256", "compare").update(s).digest();
-  return timingSafeEqual(hash(a), hash(b));
-};
-
-const isLocalHost = (host: string | undefined) => /^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/.test(host ?? "");
-
 export interface AppOptions {
   store: Store;
   checker: Checker;
   vision: Vision;
-  dataDir: string;
-  /** Without one, only this machine can use the app. */
-  password?: string;
+  notifier: Notifier;
+  push: Push;
+  auth: AuthMode;
 }
 
-export function createApp({ store, checker, vision, dataDir, password }: AppOptions): Server {
-  const token = password ? sessionToken(dataDir, password) : null;
-  let failures: number[] = [];
-
-  const signedIn = (req: IncomingMessage) => {
-    // With no password, the Host check stops other websites reaching the app through a rebound domain name
-    if (!token) return isLocalHost(req.headers.host);
-    const cookie = req.headers.cookie?.split(/;\s*/).find((c) => c.startsWith(`${COOKIE}=`));
-    return cookie !== undefined && equal(cookie.slice(COOKIE.length + 1), token);
-  };
-
+export function createApp({ store, checker, vision, notifier, push, auth }: AppOptions): Server {
   const json = (res: ServerResponse, status: number, body: unknown) => {
     res.writeHead(status, { "content-type": "application/json", "cache-control": "no-store" }).end(JSON.stringify(body));
   };
 
-  const list = () => ({ open: store.open(), closed: store.closed(50), problem: checker.problem });
+  const list = (me: User) => {
+    const people = store.users().map(({ id, name }) => ({ id, name }));
+    return { me: me.id, people, open: store.open(me.id), given: store.given(me.id), closed: store.closed(me.id, 50), problem: checker.problem };
+  };
 
-  const openTask = (id: string): Task => {
+  /** A task this person has a part in. To anyone else it doesn't exist. */
+  const anyTask = (me: User, id: string): Task => {
     const task = store.get(id);
-    if (!task) throw new HttpError(404, "That task is gone.");
+    if (!task || (task.ownerId !== me.id && task.creatorId !== me.id)) throw new HttpError(404, "That task is gone.");
+    return task;
+  };
+  /**
+   * The task that a change made at that time is about. When a repeating one has run out since, on a device that was
+   * offline, that's the run that took its place: the change was meant for the ones to come too.
+   */
+  const currentRun = (me: User, id: string, at: number): Task => {
+    const task = anyTask(me, id);
+    const next = task.status === "missed" && task.seriesId && store.wasOpen(task, at) ? store.openRun(task.seriesId) : null;
+    return next ? anyTask(me, next.id) : task;
+  };
+  const openTask = (me: User, id: string, at = Date.now()): Task => {
+    const task = currentRun(me, id, at);
     if (task.status !== "open") throw new HttpError(409, "That task is already closed.");
     return task;
   };
-  /** A task that can be worked on now. A repeating one waits for the due time of the one before. */
-  const startedTask = (id: string): Task => {
-    const task = openTask(id);
-    if (task.opensAt && Date.parse(task.opensAt) > Date.now()) throw new HttpError(409, "It's too early for the next one.");
+  /** A task that is this person's to do and was open then: it may have run out before their device was back online. */
+  const myTask = (me: User, id: string, at = Date.now()): Task => {
+    const task = anyTask(me, id);
+    if (!store.wasOpen(task, at)) throw new HttpError(409, "That task is already closed.");
+    if (task.ownerId !== me.id) throw new HttpError(403, "This is someone else's to do.");
+    return task;
+  };
+  /** One that can be worked on now. A repeating one waits for the due time of the one before. */
+  const startedTask = (me: User, id: string, at: number): Task => {
+    const task = myTask(me, id, at);
+    if (task.opensAt && Date.parse(task.opensAt) > at) throw new HttpError(409, "It's too early for the next one.");
     return task;
   };
 
-  async function login(req: IncomingMessage, res: ServerResponse): Promise<void> {
-    failures = failures.filter((t) => t > Date.now() - 15 * 60_000);
-    if (failures.length >= 10) throw new HttpError(429, "Too many tries. Wait 15 minutes.");
-    const body = await readJson(req, LoginBody);
-    if (!password || !token || !equal(body.password, password)) {
-      failures.push(Date.now());
-      throw new HttpError(401, "Wrong password.");
-    }
-    const secure = req.headers["x-forwarded-proto"] === "https" ? "; Secure" : "";
-    res.setHeader("set-cookie", `${COOKIE}=${token}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${YEAR}${secure}`);
-    json(res, 200, { ok: true });
-  }
+  const checkUnlocked = (task: Task) => {
+    if (task.locked) throw new HttpError(409, "This task is locked.");
+  };
 
-  async function addPhoto(req: IncomingMessage, id: string, kind: PhotoKind, stepId: string | null = null): Promise<void> {
+  const checkPerson = (id: string | undefined) => {
+    if (id !== undefined && !store.user(id)) throw new HttpError(400, "That person hasn't used the app yet.");
+  };
+
+  type Commit = (fn: () => void) => void;
+
+  async function addPhoto(req: IncomingMessage, me: User, commit: Commit, id: string, kind: PhotoKind, stepId: string | null = null): Promise<void> {
+    const at = actionTime(req);
     const allowed = () => {
-      const task = startedTask(id);
+      const task = startedTask(me, id, at);
       const { before, after, steps } = store.view(task);
       if (kind === "step") {
         const step = steps.find((s) => s.id === stepId);
@@ -167,8 +196,9 @@ export function createApp({ store, checker, vision, dataDir, password }: AppOpti
         if (after) throw new HttpError(409, "You've already sent a finished photo.");
       } else {
         if (task.proof === "before_after" && !before) throw new HttpError(409, "Take the before photo first.");
-        // A step's photo may still be waiting for the model, so that the model being off doesn't hold up the work
-        if (steps.some((s) => s.needsPhoto && !s.done && (!s.photo || s.photo.check))) throw new HttpError(409, "Some steps still need a photo.");
+        // A step's photo needn't have passed yet: the model may be off, or it may have failed while this one was on its
+        // way from a device that was offline. The task isn't finished until it has.
+        if (steps.some((s) => s.needsPhoto && !s.done && !s.photo)) throw new HttpError(409, "Some steps still need a photo.");
         if (after && !after.check) throw new HttpError(409, "Your last photo is still being checked.");
       }
     };
@@ -176,19 +206,42 @@ export function createApp({ store, checker, vision, dataDir, password }: AppOpti
     const bytes = await readBody(req, MAX_PHOTO);
     const type = sniff(bytes);
     if (!type) throw new HttpError(415, "That isn't a JPEG, PNG or WebP photo.");
-    // Again: the task may have changed while the photo was uploading
-    allowed();
-    store.addPhoto(id, kind, type, bytes, stepId);
+    const path = `tasks/${id}/${stepId ? `steps/${stepId}/photo` : `photos/${kind}`}`;
+    const signature = readSignature(req, path, bytes);
+    commit(() => {
+      // Again: the task may have changed while the photo was uploading
+      allowed();
+      store.addPhoto(id, kind, type, bytes, stepId, at, signature);
+    });
     void checker.run();
   }
 
-  async function breakDown(id: string): Promise<void> {
-    const task = openTask(id);
+  /**
+   * An edit made to a run that has since been missed, as an edit of the next one: that has its own due time, and its own
+   * copies of the steps.
+   */
+  const forRun = (input: TaskInput, was: Task, run: Task): TaskInput => {
+    if (was.id === run.id) return input;
+    const steps = input.steps?.flatMap((s) => {
+      const old = was.steps.find((o) => o.id === s.id);
+      if (!old) return [s];
+      return old.fromPhoto ? [] : [{ ...s, id: run.steps.find((r) => r.title === old.title)?.id }];
+    });
+    return { ...input, due: input.due === was.due ? run.due : input.due, ...(steps ? { steps } : {}) };
+  };
+
+  async function breakDown(me: User, id: string): Promise<void> {
+    const task = myTask(me, id);
+    // Replacing the steps would be a way round what was asked for
+    const fixed = task.locked || task.creatorId !== me.id;
+    if (fixed && task.steps.some((s) => !s.done)) throw new HttpError(409, "These steps can't be replaced. Finish them first.");
     const { before, after } = store.view(task);
     // The newest photo that shows work to do: a finished photo that failed, or else a usable before photo
     const shown = task.proof === "none" ? null : after?.check?.verdict === "fail" ? after : task.proof === "before_after" && before?.check?.verdict !== "fail" ? before : null;
     const photo = shown && store.photo(shown.id);
-    const steps = await vision.breakDown(task, photo, task.steps.filter((s) => s.done).map((s) => s.title));
+    let steps = await vision.breakDown(task, photo, task.steps.filter((s) => s.done).map((s) => s.title));
+    // They can't edit the task, so a photo step that doesn't work out would leave them stuck
+    if (fixed) steps = steps.map((s) => ({ ...s, needsPhoto: false }));
     if (!store.planSteps(id, steps, photo !== null)) throw new HttpError(409, "That task is already closed.");
   }
 
@@ -196,79 +249,157 @@ export function createApp({ store, checker, vision, dataDir, password }: AppOpti
     const method = req.method ?? "GET";
     // Browsers won't let another site send this header, so a page elsewhere can't act on the app
     if (method !== "GET" && req.headers["x-getitdone"] !== "1") throw new HttpError(403, "Missing the app's header.");
-    if (path === "/api/login" && method === "POST") return login(req, res);
-    if (!signedIn(req)) throw new HttpError(401, "Sign in first.");
+    store.sweep();
+    const who = identify(req, auth);
+    if (!who) throw new HttpError(401, auth === "tailscale" ? "Open the app at its Tailscale address, from a device signed in to Tailscale." : "Open the app at http://localhost.");
+    const me = store.signIn(who.login, who.name);
 
+    // Made by someone else, who used this device before
+    const by = req.headers["x-me"];
+    if (by !== undefined && by !== me.id) throw new HttpError(401, "This change is from someone else.");
+
+    // A device that never heard back sends the same change again
+    const op = typeof req.headers["x-op"] === "string" && req.headers["x-op"].length <= 64 ? req.headers["x-op"] : null;
+    if (op !== null && store.hasOp(op, me.id)) return json(res, 200, list(me));
+    const commit: Commit = (fn) => store.once(op, me.id, fn);
+
+    const at = actionTime(req);
     const [, , first, id, action, sub, last] = path.split("/");
     const route = `${method} ${first}${id ? "/:id" : ""}${action ? `/${action}` : ""}`;
 
     if (first === "photos" && id && !action && method === "GET") {
       const photo = store.photo(id);
       if (!photo) throw new HttpError(404, "That photo is gone.");
-      res.writeHead(200, { "content-type": photo.mediaType, "cache-control": "private, max-age=31536000, immutable" }).end(photo.bytes);
+      anyTask(me, photo.taskId);
+      res.writeHead(200, { "content-type": photo.mediaType, "cache-control": "private, max-age=3600" }).end(photo.bytes);
       return;
     }
 
     switch (route) {
       case "GET tasks":
-        store.sweep();
         break;
-      case "POST tasks":
-        store.add(await readJson(req, TaskBody));
+      case "POST tasks": {
+        const input = await readJson(req, TaskBody);
+        checkPerson(input.ownerId);
+        commit(() => {
+          if (input.id && store.get(input.id)) throw new HttpError(409, "That task has been added already.");
+          void notifier.given(store.add(input, me.id));
+        });
         break;
+      }
       case "PUT tasks/:id": {
         const input = await readJson(req, TaskBody);
-        const before = openTask(id!);
-        const task = store.edit(id!, input);
-        if (!task) throw new HttpError(409, "That task is already closed.");
-        // Judge a rejected photo again by what the task says now
-        const { after } = store.view(task);
-        if (after?.check && (before.title !== task.title || before.notes !== task.notes || before.standard !== task.standard || before.proof !== task.proof)) store.clearChecks(after.id);
+        checkPerson(input.ownerId);
+        commit(() => {
+          const before = openTask(me, id!, at);
+          if (before.creatorId !== me.id) throw new HttpError(403, "Only the person who gave this task can change it.");
+          checkUnlocked(before);
+          const moved = input.ownerId !== undefined && input.ownerId !== before.ownerId;
+          // Photos stay between the two people they were taken for
+          if (moved && store.hasPhotos(before.id)) throw new HttpError(409, "This task has photos already, so it can't move to someone else.");
+          const task = store.edit(before.id, forRun(input, anyTask(me, id!), before));
+          if (!task) throw new HttpError(409, "That task is already closed.");
+          // Judge the finished photo again by what the task says now
+          const { after } = store.view(task);
+          if (after?.check && (before.title !== task.title || before.notes !== task.notes || before.standard !== task.standard || before.proof !== task.proof)) store.clearChecks(after.id);
+          // The step that held it up may be gone
+          checker.settle(task.id);
+          if (moved) void notifier.given(task);
+        });
         void checker.run();
         break;
       }
-      case "DELETE tasks/:id":
-        if (!store.remove(id!)) throw new HttpError(404, "That task is gone.");
+      case "DELETE tasks/:id": {
+        commit(() => {
+          const task = currentRun(me, id!, at);
+          if (task.creatorId !== me.id) throw new HttpError(403, "Only the person who gave this task can delete it.");
+          if (task.status === "open") checkUnlocked(task);
+          store.remove(task.id);
+        });
         break;
-      case "POST tasks/:id/done":
-        if (startedTask(id!).proof !== "none") throw new HttpError(409, "This one needs a photo.");
-        if (store.get(id!)!.steps.some((s) => s.needsPhoto && !s.done)) throw new HttpError(409, "Some steps still need a photo.");
-        store.finish(id!, "done");
+      }
+      case "POST tasks/:id/lock":
+      case "POST tasks/:id/unlock": {
+        commit(() => {
+          const task = openTask(me, id!, at);
+          if (task.creatorId !== me.id) throw new HttpError(403, "Only the person who gave this task can do that.");
+          // Locking again takes back a request to unlock. Asking to unlock again doesn't start the wait over. The wait
+          // runs from now, not from `at`, which a changed clock could put in the past.
+          if (action === "lock") store.lock(task.id);
+          else if (task.locked && !task.unlockAt) store.lock(task.id, new Date(Date.now() + UNLOCK_MS).toISOString());
+        });
         break;
-      case "POST tasks/:id/skip":
-        if (!openTask(id!).repeat) throw new HttpError(409, "Only a repeating task can be skipped.");
-        store.finish(id!, "skipped");
+      }
+      case "POST tasks/:id/handback": {
+        commit(() => {
+          const task = myTask(me, openTask(me, id!, at).id);
+          if (task.creatorId === me.id) throw new HttpError(409, "This is your own task.");
+          store.handBack(task.id);
+          void notifier.handedBack(task, me.id);
+        });
         break;
+      }
+      case "POST tasks/:id/done": {
+        commit(() => {
+          const task = startedTask(me, id!, at);
+          if (task.proof !== "none") throw new HttpError(409, "This one needs a photo.");
+          if (task.steps.some((s) => s.needsPhoto && !s.done)) throw new HttpError(409, "Some steps still need a photo.");
+          if (store.finish(id!, "done", at)) void notifier.done(task);
+        });
+        break;
+      }
+      case "POST tasks/:id/skip": {
+        commit(() => {
+          const task = anyTask(me, id!);
+          if (!store.wasOpen(task, at)) throw new HttpError(409, "That task is already closed.");
+          if (!task.repeat) throw new HttpError(409, "Only a repeating task can be skipped.");
+          checkUnlocked(task);
+          store.finish(id!, "skipped", at);
+        });
+        break;
+      }
       case "POST tasks/:id/recheck": {
-        const { after } = store.view(openTask(id!));
-        if (!after) throw new HttpError(409, "There's no photo to check.");
-        if (after.check) store.clearChecks(after.id);
+        commit(() => {
+          const { after } = store.view(openTask(me, id!));
+          if (!after) throw new HttpError(409, "There's no photo to check.");
+          if (after.check) store.clearChecks(after.id);
+        });
         void checker.run();
         break;
       }
       case "POST tasks/:id/photos":
         if (sub !== "before" && sub !== "after") throw new HttpError(404, "Not found.");
-        await addPhoto(req, id!, sub);
+        await addPhoto(req, me, commit, id!, sub);
         break;
       case "POST tasks/:id/breakdown":
-        await breakDown(id!);
+        await breakDown(me, id!);
         break;
       case "POST tasks/:id/steps": {
         if (last === "photo") {
-          await addPhoto(req, id!, "step", sub ?? "");
+          await addPhoto(req, me, commit, id!, "step", sub ?? "");
           break;
         }
         const { done } = await readJson(req, TickBody);
-        if (openTask(id!).steps.some((s) => s.id === sub && s.needsPhoto)) throw new HttpError(409, "That step needs a photo.");
-        if (!store.tickStep(id!, sub ?? "", done)) throw new HttpError(404, "That step is gone.");
+        commit(() => {
+          if (myTask(me, id!, at).steps.some((s) => s.id === sub && s.needsPhoto)) throw new HttpError(409, "That step needs a photo.");
+          if (!store.tickStep(id!, sub ?? "", done)) throw new HttpError(404, "That step is gone.");
+        });
         break;
       }
       case "POST suggest":
         return json(res, 200, await vision.suggest(await readJson(req, SuggestBody)));
+      case "GET push":
+        return json(res, 200, { publicKey: push.publicKey });
+      case "POST push":
+        store.subscribe(me.id, await readJson(req, SubscribeBody));
+        return json(res, 200, {});
+      case "DELETE push":
+        store.unsubscribe((await readJson(req, UnsubscribeBody)).endpoint);
+        return json(res, 200, {});
       default:
         throw new HttpError(404, "Not found.");
     }
-    json(res, 200, list());
+    json(res, 200, list(me));
   }
 
   return createServer((req, res) => {
