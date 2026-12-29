@@ -261,7 +261,7 @@ function photos(task) {
     if (!photo) return null;
     const src = photoSrc(photo);
     const img = el("img", { src, alt: `${label} photo of ${task.title}`, loading: "lazy" });
-    return el("figure", {}, el("button", { className: "plain", type: "button", onclick: () => view(src, img.alt) }, img), el("figcaption", { textContent: `${label}: ${SOURCE_TEXT[photo.source] ?? "unknown source"}` }));
+    return el("figure", {}, el("button", { className: "plain", type: "button", onclick: () => view(src, img.alt) }, img), el("figcaption", { textContent: `${label}: ${SOURCE_TEXT[photo.source] ?? "unknown source"}${photo.verified ? ", verified phone" : ""}` }));
   };
   return task.before || task.after ? el("div", { className: "photos" }, figure("Before", task.before), figure("After", task.after)) : null;
 }

@@ -4,6 +4,7 @@ import { DatabaseSync } from "node:sqlite";
 import { randomUUID } from "node:crypto";
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import type { DeviceKey } from "./attestation.ts";
 import type { CheckIn, Place } from "./place.ts";
 import type { Signature, Source } from "./signature.ts";
 import { graceMs, nextDue, type Repeat } from "./schedule.ts";
@@ -106,6 +107,8 @@ export interface Photo {
   kind: PhotoKind;
   /** Null: the device didn't sign it, so there's no telling. */
   source: Source | null;
+  /** Signed by a key that's known to be held in a phone's hardware by our app. */
+  verified: boolean;
   mediaType: MediaType;
   createdAt: string;
 }
@@ -140,6 +143,10 @@ CREATE TABLE IF NOT EXISTS results (
   due TEXT, closedAt TEXT NOT NULL, snoozed INTEGER NOT NULL
 ) STRICT;
 CREATE INDEX IF NOT EXISTS results_user ON results(userId, closedAt);
+-- Signing keys held in phones' secure hardware (see attestation.ts)
+CREATE TABLE IF NOT EXISTS devices (
+  point TEXT PRIMARY KEY, userId TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, level TEXT NOT NULL, addedAt TEXT NOT NULL
+) STRICT;
 CREATE TABLE IF NOT EXISTS places (
   id TEXT PRIMARY KEY, userId TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, name TEXT NOT NULL, lat REAL NOT NULL, lon REAL NOT NULL
 ) STRICT;
@@ -164,7 +171,7 @@ CREATE UNIQUE INDEX IF NOT EXISTS tasks_one_open ON tasks(seriesId) WHERE status
 CREATE TABLE IF NOT EXISTS photos (
   id TEXT PRIMARY KEY, taskId TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
   kind TEXT NOT NULL, mediaType TEXT NOT NULL, createdAt TEXT NOT NULL, stepId TEXT,
-  source TEXT, signature TEXT
+  source TEXT, signature TEXT, verified INTEGER NOT NULL DEFAULT 0
 ) STRICT;
 CREATE INDEX IF NOT EXISTS photos_task ON photos(taskId, kind);
 CREATE TABLE IF NOT EXISTS checks (
@@ -224,6 +231,7 @@ export class Store {
     this.#addColumn("tasks", "place", "TEXT");
     this.#addColumn("tasks", "checkIn", "TEXT");
     this.#db.exec("UPDATE tasks SET firstDue = due WHERE firstDue IS NULL AND due IS NOT NULL");
+    this.#addColumn("photos", "verified", "INTEGER NOT NULL DEFAULT 0");
     this.#addColumn("tasks", "size", "TEXT NOT NULL DEFAULT 'small'");
     this.#addColumn("tasks", "snoozed", "INTEGER NOT NULL DEFAULT 0");
     this.#now = now;
@@ -315,6 +323,14 @@ export class Store {
   settings(userId: string): Settings {
     const row = this.#db.prepare("SELECT settings FROM users WHERE id = ?").get(userId) as { settings: string } | undefined;
     return Settings.parse(JSON.parse(row?.settings ?? "{}"));
+  }
+
+  addDevice(userId: string, key: DeviceKey): void {
+    this.#db.prepare("INSERT OR REPLACE INTO devices (point, userId, level, addedAt) VALUES (?, ?, ?, ?)").run(key.point, userId, key.level, this.#iso());
+  }
+
+  hasDevice(userId: string, point: string): boolean {
+    return this.#db.prepare("SELECT 1 FROM devices WHERE point = ? AND userId = ?").get(point, userId) !== undefined;
   }
 
   places(userId: string): Place[] {
@@ -582,10 +598,10 @@ export class Store {
     return join(this.#photoDir, photoId);
   }
 
-  addPhoto(taskId: string, kind: PhotoKind, mediaType: MediaType, bytes: Uint8Array, stepId: string | null = null, at = this.#now(), signature: Signature | null = null): Photo {
-    const photo: Photo = { id: randomUUID(), taskId, stepId, kind, source: signature?.source ?? null, mediaType, createdAt: new Date(at).toISOString() };
+  addPhoto(taskId: string, kind: PhotoKind, mediaType: MediaType, bytes: Uint8Array, stepId: string | null = null, at = this.#now(), signature: Signature | null = null, verified = false): Photo {
+    const photo: Photo = { id: randomUUID(), taskId, stepId, kind, source: signature?.source ?? null, verified, mediaType, createdAt: new Date(at).toISOString() };
     writeFileSync(this.#path(photo.id), bytes, { mode: 0o600 });
-    this.#db.prepare("INSERT INTO photos (id, taskId, stepId, kind, source, signature, mediaType, createdAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?)").run(photo.id, taskId, stepId, kind, photo.source, signature && JSON.stringify(signature), mediaType, photo.createdAt);
+    this.#db.prepare("INSERT INTO photos (id, taskId, stepId, kind, source, signature, verified, mediaType, createdAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)").run(photo.id, taskId, stepId, kind, photo.source, signature && JSON.stringify(signature), verified ? 1 : 0, mediaType, photo.createdAt);
     return photo;
   }
 
@@ -625,7 +641,8 @@ export class Store {
   }
 
   #latestPhoto(taskId: string, kind: PhotoKind, stepId: string | null): Photo | null {
-    return (this.#db.prepare("SELECT id, taskId, stepId, kind, source, mediaType, createdAt FROM photos WHERE taskId = ? AND kind = ? AND stepId IS ? ORDER BY rowid DESC LIMIT 1").get(taskId, kind, stepId) as unknown as Photo | undefined) ?? null;
+    const row = this.#db.prepare("SELECT id, taskId, stepId, kind, source, verified, mediaType, createdAt FROM photos WHERE taskId = ? AND kind = ? AND stepId IS ? ORDER BY rowid DESC LIMIT 1").get(taskId, kind, stepId) as unknown as (Omit<Photo, "verified"> & { verified: number }) | undefined;
+    return row ? { ...row, verified: row.verified === 1 } : null;
   }
 
   addCheck(photoId: string, check: Omit<Check, "createdAt">): void {

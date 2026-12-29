@@ -1,5 +1,6 @@
 // The HTTP side: the API and the app's own files.
 
+import { randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { join } from "node:path";
@@ -8,6 +9,7 @@ import type { Checker } from "./checker.ts";
 import { identify, type AuthMode } from "./identity.ts";
 import { isPushEndpoint, type Notifier, type Push } from "./notify.ts";
 import { isSigned, SOURCES, type Signature, type Source } from "./signature.ts";
+import { NotAttested, verifyDevice } from "./attestation.ts";
 import { MapUnavailable, type Maps } from "./map.ts";
 import { CheckInBody, metresBetween, notThere, PlaceBody, type Place } from "./place.ts";
 import { isTimeZone, REPEATS } from "./schedule.ts";
@@ -141,9 +143,16 @@ export interface AppOptions {
   push: Push;
   maps: Maps;
   auth: AuthMode;
+  /** SHA-256 of the certificate the Android app is signed with, in hex. Without it, no phone counts as verified. */
+  appCert?: string | undefined;
 }
+const ANDROID_PACKAGE = "app.getitdone";
+const DeviceBody = z.object({ chain: z.array(z.base64().max(10_000)).max(10) });
 
-export function createApp({ store, checker, vision, notifier, push, maps, auth }: AppOptions): Server {
+export function createApp({ store, checker, vision, notifier, push, maps, auth, appCert }: AppOptions): Server {
+  /** What each person's phone was last asked to put in its proof, so that an old one can't be used again. */
+  const challenges = new Map<string, { value: Buffer; until: number }>();
+
   const json = (res: ServerResponse, status: number, body: unknown) => {
     res.writeHead(status, { "content-type": "application/json", "cache-control": "no-store" }).end(JSON.stringify(body));
   };
@@ -250,7 +259,7 @@ export function createApp({ store, checker, vision, notifier, push, maps, auth }
     commit(() => {
       // Again: the task may have changed while the photo was uploading
       allowed();
-      store.addPhoto(id, kind, type, bytes, stepId, at, signature);
+      store.addPhoto(id, kind, type, bytes, stepId, at, signature, signature !== null && store.hasDevice(me.id, signature.device));
     });
     void checker.run();
   }
@@ -487,6 +496,25 @@ export function createApp({ store, checker, vision, notifier, push, maps, auth }
         const mediaType = bytes && sniff(bytes);
         if (bytes && !mediaType) throw new HttpError(415, "That isn't a JPEG, PNG or WebP photo.");
         return json(res, 200, await vision.plan(description || "Do what the photo shows needs doing", timeZone, store.settings(me.id), store.places(me.id), bytes && mediaType ? { bytes, mediaType } : null));
+      }
+      case "POST challenge": {
+        const value = randomBytes(32);
+        challenges.set(me.id, { value, until: Date.now() + 5 * 60_000 });
+        return json(res, 200, { challenge: value.toString("base64url") });
+      }
+      case "POST device": {
+        const { chain } = await readJson(req, DeviceBody, 128 * 1024);
+        const asked = challenges.get(me.id);
+        challenges.delete(me.id);
+        if (!appCert) throw new HttpError(409, "This server isn't set up to verify phones.");
+        if (!asked || asked.until < Date.now()) throw new HttpError(409, "That took too long. Try again.");
+        try {
+          const key = verifyDevice(chain.map((c) => Buffer.from(c, "base64")), { challenge: asked.value, package: ANDROID_PACKAGE, appCert });
+          store.addDevice(me.id, key);
+          return json(res, 200, { level: key.level });
+        } catch (e) {
+          throw e instanceof NotAttested ? new HttpError(409, e.message) : e;
+        }
       }
       case "GET find": {
         const query = new URL(req.url!, "http://localhost").searchParams.get("q")?.trim() ?? "";

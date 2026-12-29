@@ -40,7 +40,7 @@ const maps = new WebMaps({
   searchUrl: env.MAP_SEARCH_URL || "https://nominatim.openstreetmap.org/search",
   cacheDir: join(dataDir, "map"),
 });
-const server = createApp({ store, checker, vision, notifier, push, maps, auth });
+const server = createApp({ store, checker, vision, notifier, push, maps, auth, appCert: env.ANDROID_APP_CERT?.replaceAll(":", "").toLowerCase() || undefined });
 
 // Every minute: close repeats that ran out of time, send reminders, and retry photos that waited for the model
 const tick = () => {

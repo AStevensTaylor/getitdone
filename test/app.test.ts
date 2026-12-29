@@ -484,3 +484,20 @@ test("only real map tiles are passed on", async (t) => {
   assert.equal((await call("GET", "/api/find?q=gym")).data.found[0].name, "gym");
   assert.equal((await call("GET", "/api/find")).status, 400);
 });
+
+test("a phone's challenge works once, and an unverified phone's photos aren't marked as verified", async (t) => {
+  const { call, store } = await app(t);
+  const { id } = (await call("POST", "/api/tasks", input({ proof: "photo" }))).data.open[0];
+  assert.equal((await call("POST", "/api/challenge")).data.challenge.length, 43);
+  assert.equal((await call("POST", "/api/device", { chain: [] })).status, 409);
+  const path = `tasks/${id}/photos/after`;
+  const signed = await sign(path, "camera", JPEG);
+  await call("POST", `/api/${path}`, JPEG, signed);
+  assert.equal(store.view(store.get(id)!).after!.verified, false);
+  const other = await call("POST", "/api/tasks", input({ proof: "photo" }));
+  const id2 = other.data.open.find((x: any) => x.id !== id).id, path2 = `tasks/${id2}/photos/after`;
+  const again = await sign(path2, "camera", JPEG);
+  store.addDevice(other.data.me, { point: again["x-device"]!, level: "tee" });
+  await call("POST", `/api/${path2}`, JPEG, again);
+  assert.equal(store.view(store.get(id2)!).after!.verified, true);
+});
