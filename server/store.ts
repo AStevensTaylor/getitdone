@@ -5,6 +5,7 @@ import { randomUUID } from "node:crypto";
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { DeviceKey } from "./attestation.ts";
+import { NO_EXTRAS, withExtras, type ExtraInput, type Extras, type Tag } from "./extras.ts";
 import type { CheckIn, Place } from "./place.ts";
 import type { Signature, Source } from "./signature.ts";
 import { graceMs, nextDue, type Repeat } from "./schedule.ts";
@@ -13,8 +14,8 @@ import { Settings, type TaskRules } from "./settings.ts";
 
 /** The proofs that need the model or nothing. */
 export const PHOTO_PROOFS = ["none", "photo", "before_after"] as const;
-/** "place": being there. */
-export const PROOFS = [...PHOTO_PROOFS, "place"] as const;
+/** "place": being there. "tag": tapping an NFC tag. "health": what Health Connect recorded. "timer": staying on it. */
+export const PROOFS = [...PHOTO_PROOFS, "place", "tag", "health", "timer"] as const;
 export type Proof = (typeof PROOFS)[number];
 export const isPhotoProof = (p: Proof) => p === "photo" || p === "before_after";
 export type Status = "open" | "done" | "missed" | "skipped";
@@ -38,7 +39,7 @@ export interface Subscription {
 }
 
 /** The fields a person fills in. */
-export interface TaskInput {
+export interface TaskInput extends ExtraInput {
   id?: string | undefined;
   title: string;
   notes: string;
@@ -51,6 +52,8 @@ export interface TaskInput {
   timeZone: string;
   /** Where to be, for a task proved that way. */
   place?: Place | null | undefined;
+  /** What to tap, for a task proved that way. */
+  tag?: Tag | null | undefined;
   /** Who is to do it. Left out: the person adding it, or whoever has it now. */
   ownerId?: string | undefined;
   /** Left out: keep the ones the task has. */
@@ -76,13 +79,15 @@ export interface Step {
   fromPhoto: boolean;
 }
 
-export interface Task extends Omit<TaskInput, "id" | "timeZone" | "steps" | "ownerId" | "place" | "size">, TaskRules {
+export interface Task extends Omit<TaskInput, "id" | "timeZone" | "steps" | "ownerId" | "place" | "size" | keyof Extras>, TaskRules, Extras {
   id: string;
   size: Size;
   place: Place | null;
   checkIn: CheckIn | null;
   /** When it was due before it was put off. */
   firstDue: string | null;
+  /** How many times it was put off. */
+  snoozed: number;
   /** Who does it. */
   ownerId: string;
   /** Who added it, and so decides what it asks for. */
@@ -163,7 +168,8 @@ CREATE TABLE IF NOT EXISTS tasks (
   ownerId TEXT, creatorId TEXT, reminded INTEGER NOT NULL DEFAULT 0,
   locked INTEGER NOT NULL DEFAULT 0, unlockAt TEXT,
   place TEXT, checkIn TEXT, size TEXT NOT NULL DEFAULT 'small', snoozed INTEGER NOT NULL DEFAULT 0,
-  firstDue TEXT, maxSnooze INTEGER, strictness TEXT NOT NULL DEFAULT 'normal', cameraOnly INTEGER NOT NULL DEFAULT 0
+  firstDue TEXT, maxSnooze INTEGER, strictness TEXT NOT NULL DEFAULT 'normal', cameraOnly INTEGER NOT NULL DEFAULT 0,
+  extras TEXT NOT NULL DEFAULT '{}'
 ) STRICT;
 CREATE INDEX IF NOT EXISTS tasks_status ON tasks(status, closedAt);
 -- At most one open occurrence of a repeating task
@@ -184,8 +190,8 @@ CREATE INDEX IF NOT EXISTS checks_photo ON checks(photoId);
 const SELECT_TASK = "SELECT t.*, s.repeat FROM tasks t LEFT JOIN series s ON s.id = t.seriesId";
 
 const asTask = (row: unknown): Task => {
-  const { reminded: _, snoozed: _s, ...r } = row as Omit<Task, "steps" | "locked" | "cameraOnly" | "place" | "checkIn"> & { steps: string; place: string | null; checkIn: string | null; reminded: number; snoozed: number; locked: number; cameraOnly: number };
-  return { ...r, locked: r.locked === 1, cameraOnly: r.cameraOnly === 1, place: r.place ? (JSON.parse(r.place) as Place) : null, checkIn: r.checkIn ? (JSON.parse(r.checkIn) as CheckIn) : null, steps: JSON.parse(r.steps) as Step[] };
+  const { reminded: _, extras, ...r } = row as Omit<Task, "steps" | "locked" | "cameraOnly" | "place" | "checkIn" | keyof Extras> & { extras: string; steps: string; place: string | null; checkIn: string | null; reminded: number; locked: number; cameraOnly: number };
+  return { ...r, ...NO_EXTRAS, ...(JSON.parse(extras) as Partial<Extras>), locked: r.locked === 1, cameraOnly: r.cameraOnly === 1, place: r.place ? (JSON.parse(r.place) as Place) : null, checkIn: r.checkIn ? (JSON.parse(r.checkIn) as CheckIn) : null, steps: JSON.parse(r.steps) as Step[] };
 };
 const newStep = ({ id, title, needsPhoto }: StepInput, fromPhoto = false): Step => ({ id: id ?? randomUUID(), title, needsPhoto, done: false, fromPhoto });
 
@@ -234,6 +240,7 @@ export class Store {
     this.#addColumn("photos", "verified", "INTEGER NOT NULL DEFAULT 0");
     this.#addColumn("tasks", "size", "TEXT NOT NULL DEFAULT 'small'");
     this.#addColumn("tasks", "snoozed", "INTEGER NOT NULL DEFAULT 0");
+    this.#addColumn("tasks", "extras", "TEXT NOT NULL DEFAULT '{}'");
     this.#now = now;
     // Tasks closed before there were points
     for (const row of this.#db.prepare(`${SELECT_TASK} WHERE t.status <> 'open' AND t.ownerId IS NOT NULL AND t.id NOT IN (SELECT taskId FROM results)`).all()) this.#addResult(asTask(row));
@@ -345,6 +352,12 @@ export class Store {
     this.#db.prepare("DELETE FROM places WHERE id = ? AND userId = ?").run(id, userId);
   }
 
+  /** Change some of a task's extras. */
+  setExtras(id: string, change: Partial<Extras>): void {
+    const task = this.get(id);
+    if (task) this.#db.prepare("UPDATE tasks SET extras = ? WHERE id = ?").run(JSON.stringify(withExtras(task, change)), id);
+  }
+
   setCheckIn(id: string, checkIn: CheckIn): void {
     this.#db.prepare("UPDATE tasks SET checkIn = ? WHERE id = ?").run(JSON.stringify(checkIn), id);
   }
@@ -428,7 +441,7 @@ export class Store {
     return this.#tx(() => {
       const { lockNew, maxSnooze, strictness, cameraOnly } = this.settings(creatorId);
       const seriesId = input.repeat && input.due ? this.#addSeries(input.repeat, input.due, input.timeZone) : null;
-      return this.#insert({ ...input, size: input.size ?? "small", place: input.place ?? null, id: input.id ?? randomUUID(), ownerId: input.ownerId ?? creatorId, creatorId, seriesId, opensAt: null, locked: lockNew, unlockAt: null, maxSnooze, strictness, cameraOnly, steps: editSteps([], input.steps ?? []) });
+      return this.#insert({ ...input, ...withExtras(NO_EXTRAS, input), size: input.size ?? "small", place: input.place ?? null, id: input.id ?? randomUUID(), ownerId: input.ownerId ?? creatorId, creatorId, seriesId, opensAt: null, locked: lockNew, unlockAt: null, maxSnooze, strictness, cameraOnly, steps: editSteps([], input.steps ?? []) });
     });
   }
 
@@ -438,11 +451,11 @@ export class Store {
     return id;
   }
 
-  #insert(t: Pick<Task, "id" | "title" | "notes" | "due" | "proof" | "standard" | "seriesId" | "opensAt" | "steps" | "ownerId" | "creatorId" | "locked" | "unlockAt" | "place" | "size" | keyof TaskRules>): Task {
+  #insert(t: Pick<Task, "id" | "title" | "notes" | "due" | "proof" | "standard" | "seriesId" | "opensAt" | "steps" | "ownerId" | "creatorId" | "locked" | "unlockAt" | "place" | "size" | keyof TaskRules | keyof Extras>): Task {
     const { id } = t;
     this.#db
-      .prepare("INSERT INTO tasks (id, seriesId, title, notes, due, opensAt, proof, standard, createdAt, steps, ownerId, creatorId, locked, unlockAt, firstDue, maxSnooze, strictness, cameraOnly, place, size) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
-      .run(id, t.seriesId, t.title, t.notes, t.due, t.opensAt, t.proof, t.standard, this.#iso(), JSON.stringify(t.steps), t.ownerId, t.creatorId, t.locked ? 1 : 0, t.unlockAt, t.due, t.maxSnooze, t.strictness, t.cameraOnly ? 1 : 0, t.place && JSON.stringify(t.place), t.size);
+      .prepare("INSERT INTO tasks (id, seriesId, title, notes, due, opensAt, proof, standard, createdAt, steps, ownerId, creatorId, locked, unlockAt, firstDue, maxSnooze, strictness, cameraOnly, place, size, extras) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
+      .run(id, t.seriesId, t.title, t.notes, t.due, t.opensAt, t.proof, t.standard, this.#iso(), JSON.stringify(t.steps), t.ownerId, t.creatorId, t.locked ? 1 : 0, t.unlockAt, t.due, t.maxSnooze, t.strictness, t.cameraOnly ? 1 : 0, t.place && JSON.stringify(t.place), t.size, JSON.stringify(withExtras(NO_EXTRAS, t)));
     return this.get(id)!;
   }
 
@@ -459,8 +472,8 @@ export class Store {
         opensAt = null;
       }
       this.#db
-        .prepare("UPDATE tasks SET seriesId = ?, title = ?, notes = ?, due = ?, opensAt = ?, proof = ?, standard = ?, steps = ?, ownerId = ?, reminded = reminded AND due IS ?, firstDue = coalesce(firstDue, ?), place = ?, size = ? WHERE id = ?")
-        .run(seriesId, input.title, input.notes, input.due, opensAt, input.proof, input.standard, JSON.stringify(input.steps ? editSteps(task.steps, input.steps) : task.steps), input.ownerId ?? task.ownerId, input.due, input.due, input.place ? JSON.stringify(input.place) : null, input.size ?? task.size, id);
+        .prepare("UPDATE tasks SET seriesId = ?, title = ?, notes = ?, due = ?, opensAt = ?, proof = ?, standard = ?, steps = ?, ownerId = ?, reminded = reminded AND due IS ?, firstDue = coalesce(firstDue, ?), place = ?, size = ?, extras = ? WHERE id = ?")
+        .run(seriesId, input.title, input.notes, input.due, opensAt, input.proof, input.standard, JSON.stringify(input.steps ? editSteps(task.steps, input.steps) : task.steps), input.ownerId ?? task.ownerId, input.due, input.due, input.place ? JSON.stringify(input.place) : null, input.size ?? task.size, JSON.stringify(withExtras(task, input)), id);
       return this.get(id);
     });
   }
@@ -561,7 +574,7 @@ export class Store {
         const s = this.#db.prepare("SELECT start, timeZone, repeat FROM series WHERE id = ?").get(task.seriesId) as { start: string; timeZone: string; repeat: Repeat };
         // The next one that can still be done: runs that went by meanwhile are not piled up
         const due = nextDue(s.start, s.timeZone, s.repeat, Math.max(Date.parse(task.due), at, this.#now() - graceMs(s.repeat)));
-        this.#insert({ ...task, id: randomUUID(), due, opensAt: task.due, steps: task.steps.filter((s) => !s.fromPhoto).map((s) => newStep({ ...s, id: undefined })) });
+        this.#insert({ ...task, id: randomUUID(), due, opensAt: task.due, evidence: null, steps: task.steps.filter((s) => !s.fromPhoto).map((s) => newStep({ ...s, id: undefined })) });
       }
       return true;
     });

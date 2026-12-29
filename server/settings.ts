@@ -19,6 +19,10 @@ export const Settings = z.object({
   photos: z.enum(["fewer", "normal", "more"]).default("normal"),
   /** Minutes before the due time to send the reminder. */
   remindBefore: z.number().int().min(0).max(24 * 60).default(0),
+  /** Which new tasks keep reminding until they're done. */
+  persist: z.enum(["none", "locked", "all"]).default("locked"),
+  /** Who new tasks are accountable to: see ExtraInput. */
+  partnerId: z.string().nullable().default(null),
 });
 export type Settings = z.infer<typeof Settings>;
 

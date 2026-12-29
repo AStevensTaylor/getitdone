@@ -523,3 +523,12 @@ test("a phone's challenge works once, and an unverified phone's photos aren't ma
   await call("POST", `/api/${path2}`, JPEG, again);
   assert.equal(store.view(store.get(id2)!).after!.verified, true);
 });
+
+test("settings an older app leaves out aren't reset", async (t) => {
+  const { call } = await app(t);
+  await call("PUT", "/api/settings", { persist: "all", strictness: "strict" });
+  await call("PUT", "/api/settings", { strictness: "lenient" });
+  const { settings } = (await call("GET", "/api/tasks")).data;
+  assert.deepEqual([settings.persist, settings.strictness], ["all", "lenient"]);
+  assert.equal((await call("PUT", "/api/settings", { strictness: "cruel" })).status, 400);
+});

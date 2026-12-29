@@ -96,3 +96,14 @@ test("deleting a task ends its repeats and deletes its photos from disk", (t) =>
   assert.equal(existsSync(`${dir}/photos/${photo.id}`), false);
   assert.equal(store.open().length, 0);
 });
+
+test("extras keep their defaults, pass to the next run, and survive an edit from an app that doesn't know them", (t) => {
+  const { store } = clockStore(t, "2026-03-02T08:00:00Z");
+  assert.equal(store.add(input()).persistent, false);
+  const task = store.add(input({ due: "2026-03-02T18:00:00.000Z", repeat: "daily", persistent: true, goal: { what: "steps", amount: 8000 } }));
+  assert.equal(store.edit(task.id, input({ title: "New", due: task.due, repeat: "daily" }))!.persistent, true);
+  store.setExtras(task.id, { evidence: { text: "8,214 steps", verified: false, at: "2026-03-02T09:00:00.000Z" } });
+  store.finish(task.id, "done");
+  const next = store.openRun(task.seriesId!)!;
+  assert.deepEqual([next.persistent, next.goal, next.evidence], [true, { what: "steps", amount: 8000 }, null]);
+});

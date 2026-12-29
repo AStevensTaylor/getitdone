@@ -6,6 +6,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { join } from "node:path";
 import { z } from "zod";
 import type { Checker } from "./checker.ts";
+import { ExtraInput } from "./extras.ts";
 import { identify, type AuthMode } from "./identity.ts";
 import { isPushEndpoint, type Notifier, type Push } from "./notify.ts";
 import { isSigned, SOURCES, type Signature, type Source } from "./signature.ts";
@@ -47,6 +48,7 @@ const TaskBody = z
     ownerId: z.string().optional(),
     /** One of the person's saved places, or the one the task has. */
     placeId: z.string().nullable().default(null),
+    ...ExtraInput.shape,
     steps: z
       .array(z.object({ id: z.uuid().optional(), title: z.string().trim().min(1).max(200), needsPhoto: z.boolean().default(false), fromPhoto: z.boolean().default(false) }))
       .max(50, "That's too many steps.")
@@ -409,8 +411,11 @@ export function createApp({ store, checker, vision, notifier, push, maps, auth, 
         break;
       }
       case "PUT settings": {
-        const settings = await readJson(req, Settings);
-        commit(() => store.saveSettings(me.id, settings));
+        // An app from before a setting existed leaves it out, which mustn't reset it
+        const change = await readJson(req, z.record(z.string(), z.unknown()));
+        const settings = Settings.safeParse({ ...store.settings(me.id), ...change });
+        if (!settings.success) throw new HttpError(400, settings.error.issues[0]!.message);
+        commit(() => store.saveSettings(me.id, settings.data));
         break;
       }
       case "POST tasks/:id/handback": {

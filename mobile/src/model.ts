@@ -1,6 +1,6 @@
 // What the server sends, and what it will look like once the changes still on this phone have reached it.
 
-export type Proof = "none" | "photo" | "before_after" | "place";
+export type Proof = "none" | "photo" | "before_after" | "place" | "tag" | "health" | "timer";
 export type Repeat = "daily" | "weekdays" | "weekly" | "fortnightly" | "monthly";
 export type Size = "tiny" | "small" | "medium" | "large" | "huge";
 export type Source = "camera" | "screenshot" | "existing";
@@ -16,21 +16,30 @@ export interface Photo {
 }
 export interface Step { id: string; title: string; needsPhoto: boolean; fromPhoto: boolean; done: boolean; photo: Photo | null }
 export interface Place { id: string; name: string; lat?: number; lon?: number }
-export interface Task {
+/** What only some tasks have. See server/extras.ts. */
+export interface ExtraInput {
+  persistent: boolean; partnerId: string | null; rotation: string[]; goal: { what: "steps" | "exercise" | "sleep"; amount: number } | null; minutes: number | null;
+}
+export interface Extras extends ExtraInput {
+  tag: { id: string; name: string } | null; evidence: { text: string; verified: boolean; at: string } | null;
+}
+export const NO_EXTRAS: Extras = { persistent: false, partnerId: null, rotation: [], goal: null, minutes: null, tag: null, evidence: null };
+export interface Task extends Extras {
   id: string; title: string; notes: string; due: string | null; firstDue: string | null; latestDue: string | null; repeat: Repeat | null;
   size: Size; proof: Proof; standard: string; place: Place | null; ownerId: string; creatorId: string;
   status: "open" | "done" | "missed" | "skipped"; opensAt: string | null; closedAt: string | null;
   locked: boolean; unlockAt: string | null; maxSnooze: number | null; strictness: string; cameraOnly: boolean;
-  steps: Step[]; before: Photo | null; after: Photo | null; points: number; run: number;
+  steps: Step[]; before: Photo | null; after: Photo | null; points: number; run: number; snoozed: number;
 }
 export interface Settings {
   lockNew: boolean; maxSnooze: number | null; strictness: string; cameraOnly: boolean; detail: string; photos: string; remindBefore: number;
+  persist: "none" | "locked" | "all"; partnerId: string | null;
 }
 export interface State {
   me: string; people: Array<{ id: string; name: string }>; settings: Settings; places: Place[];
   open: Task[]; given: Task[]; closed: Task[]; problem: string | null;
 }
-export interface TaskBody {
+export interface TaskBody extends Partial<ExtraInput> {
   id: string; title: string; notes: string; due: string | null; repeat: Repeat | null; size: Size; proof: Proof; standard: string;
   placeId: string | null; ownerId: string; timeZone: string; steps: Array<Pick<Step, "id" | "title" | "needsPhoto" | "fromPhoto">>;
 }
@@ -63,8 +72,8 @@ function apply(view: State, op: Op): void {
     const { steps, timeZone: _, placeId, ...fields } = op.body as TaskBody;
     const { lockNew, maxSnooze, strictness, cameraOnly } = view.settings;
     put({
-      ...fields, firstDue: fields.due, latestDue: null, place: placeOf(placeId, null), creatorId: view.me, status: "open", opensAt: null, closedAt: null,
-      locked: lockNew, unlockAt: null, maxSnooze, strictness, cameraOnly, before: null, after: null, points: 0, run: 0,
+      ...NO_EXTRAS, ...fields, firstDue: fields.due, latestDue: null, place: placeOf(placeId, null), creatorId: view.me, status: "open", opensAt: null, closedAt: null,
+      locked: lockNew, unlockAt: null, maxSnooze, strictness, cameraOnly, before: null, after: null, points: 0, run: 0, snoozed: 0,
       steps: steps.map((s) => ({ ...s, done: false, photo: null })),
     });
     return;

@@ -141,13 +141,16 @@ function current() {
 const placeOf = (view, task, id) => (task?.place?.id === id ? task.place : (view.places?.find((p) => p.id === id) ?? null));
 const rules = (s) => ({ locked: s?.lockNew ?? false, maxSnooze: s?.maxSnooze ?? null, strictness: s?.strictness ?? "normal", cameraOnly: s?.cameraOnly ?? false });
 
+/** What only some tasks have. See server/extras.ts. */
+const NO_EXTRAS = { persistent: false, partnerId: null, rotation: [], goal: null, minutes: null, tag: null, evidence: null };
+
 function apply(view, op) {
   const [, id, action, sub, last] = op.path.split("/");
   const place = (task) => view[task.ownerId === view.me ? "open" : "given"].push(task);
   if (!id) {
     const { steps, timeZone: _, ...fields } = op.body;
     return place({
-      ...fields, ...rules(view.settings), firstDue: fields.due, latestDue: null, checkIn: null, points: 0, run: 0, place: placeOf(view, null, fields.placeId), ownerId: fields.ownerId ?? view.me, creatorId: view.me, status: "open", opensAt: null, closedAt: null, unlockAt: null, before: null, after: null,
+      ...NO_EXTRAS, ...fields, ...rules(view.settings), firstDue: fields.due, latestDue: null, checkIn: null, points: 0, run: 0, snoozed: 0, place: placeOf(view, null, fields.placeId), ownerId: fields.ownerId ?? view.me, creatorId: view.me, status: "open", opensAt: null, closedAt: null, unlockAt: null, before: null, after: null,
       steps: steps.map((s) => ({ ...s, done: false, photo: null })),
     });
   }
