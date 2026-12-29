@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
+<title>GetItDone</title>
+<link rel="icon" href="/icon.svg">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="stylesheet" href="/style.css">
+<script type="module" src="/app.js"></script>
+</head>
+<body>
+<header>
+  <h1>GetItDone</h1>
+  <button id="new" class="primary" hidden>Add task</button>
+</header>
+<p id="banner" role="status" hidden></p>
+<main id="main"></main>
+
+<form id="login" hidden>
+  <label>Password <input type="password" name="password" autocomplete="current-password" required></label>
+  <button class="primary">Sign in</button>
+  <p class="error" role="alert"></p>
+</form>
+
+<dialog id="editor" aria-labelledby="editor-title">
+  <form method="dialog">
+    <h2 id="editor-title">Add task</h2>
+    <label>What needs doing? <input name="title" maxlength="120" required autocomplete="off" placeholder="Clean the kitchen"></label>
+    <label>Notes <textarea name="notes" maxlength="1000" rows="2"></textarea></label>
+    <div class="pair">
+      <label>Due <input type="datetime-local" name="due"></label>
+      <label>Repeats
+        <select name="repeat">
+          <option value="">Just once</option>
+          <option value="daily">Every day</option>
+          <option value="weekdays">Every weekday</option>
+          <option value="weekly">Every week</option>
+          <option value="fortnightly">Every two weeks</option>
+          <option value="monthly">Every month</option>
+        </select>
+      </label>
+    </div>
+    <fieldset>
+      <legend>How is it checked?</legend>
+      <label class="choice"><input type="radio" name="proof" value="none" checked> <span>I tick it off</span></label>
+      <label class="choice"><input type="radio" name="proof" value="photo"> <span>A photo when it's done</span></label>
+      <label class="choice"><input type="radio" name="proof" value="before_after"> <span>Before and after photos</span></label>
+    </fieldset>
+    <label id="standard">What must the photo show?
+      <textarea name="standard" maxlength="500" rows="2" placeholder="The sink is empty and the counters are clear and wiped"></textarea>
+    </label>
+    <button type="button" id="suggest">Suggest a check</button>
+    <fieldset id="steps">
+      <legend>Steps (optional). Tick "Photo" for steps you want checked.</legend>
+      <ul id="step-rows"></ul>
+      <button type="button" id="add-step">Add a step</button>
+    </fieldset>
+    <p class="error" role="alert"></p>
+    <div class="actions">
+      <button type="button" id="cancel">Cancel</button>
+      <button class="primary" id="save">Save</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="viewer" aria-label="Photo"><button type="button" class="plain"><img alt=""></button></dialog>
+<input type="file" id="camera" accept="image/*" hidden>
+</body>
+</html>

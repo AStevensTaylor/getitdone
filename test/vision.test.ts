@@ -1,0 +1,58 @@
+import assert from "node:assert/strict";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
+import { test, type TestContext } from "node:test";
+import { LocalVision, NoAnswer, VisionUnavailable } from "../server/vision.ts";
+import { JPEG } from "./helpers.ts";
+
+const job = { title: "Clean the kitchen", notes: "", standard: "The sink is empty" };
+const photo = { mediaType: "image/jpeg" as const, bytes: JPEG };
+const good = { description: "A sink", changes: "Pans gone", usable: true, same_subject: true, missing: [], meets_standard: true, reason: "The sink is empty." };
+
+/** A model server that gives these replies in turn, and records what it was asked. */
+async function model(t: TestContext, replies: Array<string | number>) {
+  const requests: any[] = [];
+  const server = createServer(async (req, res) => {
+    let body = "";
+    for await (const c of req) body += c;
+    requests.push({ path: req.url, auth: req.headers.authorization, body: JSON.parse(body) });
+    const reply = replies[Math.min(requests.length, replies.length) - 1]!;
+    if (typeof reply === "number") return void res.writeHead(reply).end("{}");
+    res.end(JSON.stringify({ choices: [{ message: { content: reply } }] }));
+  });
+  await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
+  t.after(() => server.close());
+  const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/v1/`;
+  return { requests, vision: new LocalVision({ url, model: "m", effort: "low", apiKey: "k" }) };
+}
+
+test("sends both photos in order, and reads the verdict", async (t) => {
+  const { requests, vision } = await model(t, [JSON.stringify(good)]);
+  assert.deepEqual(await vision.checkAfter(job, photo, { mediaType: "image/png", bytes: JPEG }), { pass: true, reason: "The sink is empty.", missing: [] });
+  assert.equal(requests[0].path, "/v1/chat/completions");
+  assert.equal(requests[0].auth, "Bearer k");
+  const urls = requests[0].body.messages[1].content.filter((p: any) => p.type === "image_url").map((p: any) => p.image_url.url.split(";")[0]);
+  assert.deepEqual(urls, ["data:image/png", "data:image/jpeg"]);
+});
+test("a different place fails, even if it's clean", async (t) => {
+  const { vision } = await model(t, [JSON.stringify({ ...good, same_subject: false })]);
+  assert.equal((await vision.checkAfter(job, photo, photo)).pass, false);
+});
+test("copes with leftover thinking and a code fence", async (t) => {
+  const { vision } = await model(t, ["<think>{hmm}</think>\n```json\n" + JSON.stringify(good) + "\n```"]);
+  assert.equal((await vision.checkAfter(job, photo, null)).pass, true);
+});
+test("asks again after a bad answer, then gives up", async (t) => {
+  const once = await model(t, ["sorry", JSON.stringify(good)]);
+  assert.equal((await once.vision.checkAfter(job, photo, null)).pass, true);
+  const never = await model(t, ["sorry"]);
+  await assert.rejects(never.vision.checkAfter(job, photo, null), NoAnswer);
+  assert.equal(never.requests.length, 3);
+});
+test("server errors mean unavailable, not a verdict", async (t) => {
+  for (const status of [401, 404, 500]) {
+    const { vision } = await model(t, [status]);
+    await assert.rejects(vision.checkBefore(job, photo), VisionUnavailable);
+  }
+  await assert.rejects(new LocalVision({ url: "http://127.0.0.1:1/v1", model: "m" }).checkBefore(job, photo), /isn't running/);
+});
