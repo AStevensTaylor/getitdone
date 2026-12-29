@@ -9,7 +9,8 @@ import { identify, type AuthMode } from "./identity.ts";
 import { isPushEndpoint, type Notifier, type Push } from "./notify.ts";
 import { isSigned, SOURCES, type Signature, type Source } from "./signature.ts";
 import { isTimeZone, REPEATS } from "./schedule.ts";
-import { PROOFS, type MediaType, type PhotoKind, type Store, type Task, type TaskInput, type User } from "./store.ts";
+import { Settings } from "./settings.ts";
+import { PROOFS, type MediaType, type PhotoKind, type Store, type Task, type TaskInput, type TaskView, type User } from "./store.ts";
 import { NoAnswer, VisionUnavailable, type Vision } from "./vision.ts";
 
 const MB = 1024 * 1024;
@@ -46,6 +47,7 @@ const TaskBody = z
   .refine((t) => !t.repeat || t.due, "A repeating task needs a due time");
 const SuggestBody = z.object({ title: z.string().trim().min(1, "What needs doing?").max(120), notes: z.string().trim().max(1000).default("") });
 const PlanBody = z.object({ description: z.string().trim().min(1, "What needs doing?").max(2000), timeZone: z.string().refine(isTimeZone, "Unknown time zone") });
+const SnoozeBody = z.object({ until: z.iso.datetime({ offset: true }).transform((d) => new Date(d).toISOString()) });
 const TickBody = z.object({ done: z.boolean() });
 const SubscribeBody = z.object({
   endpoint: z.string().max(2000).refine(isPushEndpoint, "This browser's push service isn't supported."),
@@ -131,7 +133,8 @@ export function createApp({ store, checker, vision, notifier, push, auth }: AppO
 
   const list = (me: User) => {
     const people = store.users().map(({ id, name }) => ({ id, name }));
-    return { me: me.id, people, open: store.open(me.id), given: store.given(me.id), closed: store.closed(me.id, 50), problem: checker.problem };
+    const withLimit = (t: TaskView) => ({ ...t, latestDue: store.latestDue(t) });
+    return { me: me.id, people, settings: store.settings(me.id), open: store.open(me.id).map(withLimit), given: store.given(me.id).map(withLimit), closed: store.closed(me.id, 50), problem: checker.problem };
   };
 
   /** A task this person has a part in. To anyone else it doesn't exist. */
@@ -172,6 +175,14 @@ export function createApp({ store, checker, vision, notifier, push, auth }: AppO
     if (task.locked) throw new HttpError(409, "This task is locked.");
   };
 
+  /** A task can only be put off so far. Taking its due time away would be putting it off for good. */
+  const checkDue = (task: Task, due: string | null) => {
+    if (due === task.due || !task.firstDue || task.maxSnooze === null) return;
+    if (due === null || Date.parse(due) > Math.max(Date.parse(task.firstDue) + task.maxSnooze * 3_600_000, Date.parse(task.due ?? task.firstDue))) {
+      throw new HttpError(409, task.maxSnooze ? "This task can't be put off that long." : "This task can't be put off.");
+    }
+  };
+
   const checkPerson = (id: string | undefined) => {
     if (id !== undefined && !store.user(id)) throw new HttpError(400, "That person hasn't used the app yet.");
   };
@@ -209,6 +220,7 @@ export function createApp({ store, checker, vision, notifier, push, auth }: AppO
     if (!type) throw new HttpError(415, "That isn't a JPEG, PNG or WebP photo.");
     const path = `tasks/${id}/${stepId ? `steps/${stepId}/photo` : `photos/${kind}`}`;
     const signature = readSignature(req, path, bytes);
+    if (anyTask(me, id).cameraOnly && signature?.source !== "camera") throw new HttpError(409, "This task only takes photos taken in the app.");
     commit(() => {
       // Again: the task may have changed while the photo was uploading
       allowed();
@@ -240,7 +252,7 @@ export function createApp({ store, checker, vision, notifier, push, auth }: AppO
     // The newest photo that shows work to do: a finished photo that failed, or else a usable before photo
     const shown = task.proof === "none" ? null : after?.check?.verdict === "fail" ? after : task.proof === "before_after" && before?.check?.verdict !== "fail" ? before : null;
     const photo = shown && store.photo(shown.id);
-    let steps = await vision.breakDown(task, photo, task.steps.filter((s) => s.done).map((s) => s.title));
+    let steps = await vision.breakDown(task, photo, task.steps.filter((s) => s.done).map((s) => s.title), store.settings(me.id));
     // They can't edit the task, so a photo step that doesn't work out would leave them stuck
     if (fixed) steps = steps.map((s) => ({ ...s, needsPhoto: false }));
     if (!store.planSteps(id, steps, photo !== null)) throw new HttpError(409, "That task is already closed.");
@@ -298,7 +310,9 @@ export function createApp({ store, checker, vision, notifier, push, auth }: AppO
           const moved = input.ownerId !== undefined && input.ownerId !== before.ownerId;
           // Photos stay between the two people they were taken for
           if (moved && store.hasPhotos(before.id)) throw new HttpError(409, "This task has photos already, so it can't move to someone else.");
-          const task = store.edit(before.id, forRun(input, anyTask(me, id!), before));
+          const change = forRun(input, anyTask(me, id!), before);
+          checkDue(before, change.due);
+          const task = store.edit(before.id, change);
           if (!task) throw new HttpError(409, "That task is already closed.");
           // Judge the finished photo again by what the task says now
           const { after } = store.view(task);
@@ -329,6 +343,26 @@ export function createApp({ store, checker, vision, notifier, push, auth }: AppO
           if (action === "lock") store.lock(task.id);
           else if (task.locked && !task.unlockAt) store.lock(task.id, new Date(Date.now() + UNLOCK_MS).toISOString());
         });
+        break;
+      }
+      case "POST tasks/:id/snooze": {
+        const { until } = await readJson(req, SnoozeBody);
+        commit(() => {
+          const task = openTask(me, id!, at);
+          checkUnlocked(task);
+          if (task.creatorId !== me.id && task.maxSnooze === null) throw new HttpError(403, "Only the person who gave this task can put it off.");
+          if (!task.due) throw new HttpError(409, "This task has no due time to put off.");
+          if (Date.parse(until) <= Date.parse(task.due)) throw new HttpError(409, "It's already due later than that.");
+          checkDue(task, until);
+          const latest = store.latestDue(task);
+          if (latest && until > latest) throw new HttpError(409, "That's past the next time it's due. Skip it instead.");
+          store.snooze(task.id, until);
+        });
+        break;
+      }
+      case "PUT settings": {
+        const settings = await readJson(req, Settings);
+        commit(() => store.saveSettings(me.id, settings));
         break;
       }
       case "POST tasks/:id/handback": {
@@ -391,7 +425,7 @@ export function createApp({ store, checker, vision, notifier, push, auth }: AppO
         return json(res, 200, await vision.suggest(await readJson(req, SuggestBody)));
       case "POST plan": {
         const { description, timeZone } = await readJson(req, PlanBody);
-        return json(res, 200, await vision.plan(description, timeZone));
+        return json(res, 200, await vision.plan(description, timeZone, store.settings(me.id)));
       }
       case "GET push":
         return json(res, 200, { publicKey: push.publicKey });

@@ -137,13 +137,16 @@ function current() {
   return view;
 }
 
+/** What a new task takes from the settings. */
+const rules = (s) => ({ locked: s?.lockNew ?? false, maxSnooze: s?.maxSnooze ?? null, strictness: s?.strictness ?? "normal", cameraOnly: s?.cameraOnly ?? false });
+
 function apply(view, op) {
   const [, id, action, sub, last] = op.path.split("/");
   const place = (task) => view[task.ownerId === view.me ? "open" : "given"].push(task);
   if (!id) {
     const { steps, timeZone: _, ...fields } = op.body;
     return place({
-      ...fields, ownerId: fields.ownerId ?? view.me, creatorId: view.me, status: "open", opensAt: null, closedAt: null, locked: false, unlockAt: null, before: null, after: null,
+      ...fields, ...rules(view.settings), firstDue: fields.due, latestDue: null, ownerId: fields.ownerId ?? view.me, creatorId: view.me, status: "open", opensAt: null, closedAt: null, unlockAt: null, before: null, after: null,
       steps: steps.map((s) => ({ ...s, done: false, photo: null })),
     });
   }
@@ -168,6 +171,7 @@ function apply(view, op) {
   else if (step) step.done = op.body.done;
   else if (action === "done") close("done");
   else if (action === "skip") close("skipped");
+  else if (action === "snooze") task.due = op.body.until;
   else if (action === "handback") leave();
   else if (action === "lock") Object.assign(task, { locked: true, unlockAt: null });
   else if (action === "unlock" && !task.unlockAt) Object.assign(task, { unlockAt: new Date(op.at + 24 * 3_600_000).toISOString(), unlockUnsent: true });
@@ -372,6 +376,7 @@ function card(task) {
     if (task.locked && !task.unlockAt) more.push(button("Unlock", () => confirm("Unlocking takes 24 hours. Until then the task stays as it is. Start now?") && change(task, "POST", `tasks/${task.id}/unlock`), "quiet"));
     else more.push(button(task.locked ? "Keep locked" : "Lock", () => (task.locked || confirm(`Lock "${task.title}"? You won't be able to change, skip or delete it until it's done. Unlocking takes 24 hours.`)) && change(task, "POST", `tasks/${task.id}/lock`), "quiet"));
   }
+  if (task.due && !task.locked && (isManaged(task) || task.maxSnooze !== null) && snoozes(task).length) more.push(button("Snooze", () => snooze(task), "quiet"));
   if (task.repeat && !task.locked) more.push(button("Skip", () => confirm(`Skip "${task.title}" this time?`) && change(task, "POST", `tasks/${task.id}/skip`), "quiet"));
   if (!fixed) more.push(button("Edit", () => edit(task), "quiet"));
   if (!fixed) more.push(button("Delete", () => remove(task), "quiet"));
@@ -402,6 +407,32 @@ function closedRow(task, open) {
   row.dataset.id = task.id;
   return row;
 }
+
+/** The times a task can be put off to. */
+function snoozes(task) {
+  const now = new Date(), due = new Date(task.due);
+  const later = new Date(Math.max(now.getTime(), due.getTime()));
+  const inHours = (n) => new Date(later.getTime() + n * 3_600_000);
+  // Days keep the time of day it was due
+  const inDays = (n) => new Date(later.getFullYear(), later.getMonth(), later.getDate() + n, due.getHours(), due.getMinutes());
+  const limit = Math.min(task.latestDue ? Date.parse(task.latestDue) : Infinity, task.maxSnooze === null || !task.firstDue ? Infinity : Date.parse(task.firstDue) + task.maxSnooze * 3_600_000);
+  const times = [inHours(1), inHours(3), inDays(1), inDays(3), inDays(7)].filter((t) => t.getTime() <= limit);
+  if (limit < Infinity && limit > later.getTime() + 60_000 && !times.some((t) => t.getTime() === limit)) times.push(new Date(limit));
+  return times;
+}
+const snoozer = $("#snooze");
+function snooze(task) {
+  $(".choices", snoozer).replaceChildren(...snoozes(task).map((t) => el("button", {
+    type: "button",
+    textContent: when(t.toISOString()),
+    onclick: () => {
+      snoozer.close();
+      void change(task, "POST", `tasks/${task.id}/snooze`, { until: t.toISOString() });
+    },
+  })));
+  snoozer.showModal();
+}
+$(".cancel", snoozer).onclick = () => snoozer.close();
 
 /** Whether deleting a task deletes photos too. */
 const hasPhotos = (task) => Boolean(task.before || task.after || task.steps.some((s) => s.photo));
@@ -482,7 +513,7 @@ async function startCamera() {
     video.srcObject = stream;
     await video.play();
   } catch {
-    if (shot === forShot) $("#camera-error").textContent = "The camera isn't available. Allow it in your browser's settings, or choose a photo instead.";
+    if (shot === forShot) $("#camera-error").textContent = "The camera isn't available. Allow it in your browser's settings" + (shot.task.cameraOnly ? "." : ", or choose a photo instead.");
   }
   cameraButtons();
 }
@@ -497,7 +528,7 @@ function cameraButtons() {
   video.hidden = taken || !video.srcObject;
   still.hidden = !taken;
   $("#shutter").hidden = $("#flip").hidden = taken || !video.srcObject;
-  $("#pick").hidden = taken;
+  $("#pick").hidden = taken || shot?.task.cameraOnly;
   $("#use").hidden = $("#retake").hidden = !taken;
 }
 
@@ -593,6 +624,7 @@ function edit(task) {
   $("#for").hidden = people.length === 0;
   syncStandard();
   $("#step-rows").replaceChildren(...(task?.steps ?? []).map(stepRow));
+  $("#save").textContent = !task && state.settings?.lockNew ? "Save and lock" : "Save";
   showFields(Boolean(task));
   editor.showModal();
 }
@@ -720,6 +752,38 @@ $("#suggest").onclick = async () => {
   }
   button.disabled = false;
   button.textContent = label;
+};
+
+// ---- Settings ----
+
+const settingsForm = $("#settings form");
+const setting = (name) => settingsForm.elements.namedItem(name);
+$("#open-settings").onclick = () => {
+  for (const [name, value] of Object.entries(state.settings ?? {})) {
+    if (typeof value === "boolean") setting(name).checked = value;
+    else setting(name).value = value ?? "";
+  }
+  $(".error", settingsForm).textContent = "";
+  $("#settings").showModal();
+};
+$(".cancel", settingsForm).onclick = () => $("#settings").close();
+settingsForm.onsubmit = async (event) => {
+  event.preventDefault();
+  try {
+    await api("PUT", "settings", {
+      lockNew: setting("lockNew").checked,
+      maxSnooze: setting("maxSnooze").value === "" ? null : Number(setting("maxSnooze").value),
+      strictness: setting("strictness").value,
+      cameraOnly: setting("cameraOnly").checked,
+      detail: setting("detail").value,
+      photos: setting("photos").value,
+      remindBefore: Number(setting("remindBefore").value),
+    });
+    $("#settings").close();
+    void sync();
+  } catch (e) {
+    $(".error", settingsForm).textContent = e.message;
+  }
 };
 
 // ---- Reminders ----

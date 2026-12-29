@@ -6,6 +6,7 @@ import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Signature, Source } from "./signature.ts";
 import { graceMs, nextDue, type Repeat } from "./schedule.ts";
+import { Settings, type TaskRules } from "./settings.ts";
 
 export const PROOFS = ["none", "photo", "before_after"] as const;
 export type Proof = (typeof PROOFS)[number];
@@ -64,8 +65,10 @@ export interface Step {
   fromPhoto: boolean;
 }
 
-export interface Task extends Omit<TaskInput, "id" | "timeZone" | "steps" | "ownerId"> {
+export interface Task extends Omit<TaskInput, "id" | "timeZone" | "steps" | "ownerId">, TaskRules {
   id: string;
+  /** When it was due before it was put off. */
+  firstDue: string | null;
   /** Who does it. */
   ownerId: string;
   /** Who added it, and so decides what it asks for. */
@@ -112,7 +115,7 @@ export interface TaskView extends Omit<Task, "steps"> {
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS users (
-  id TEXT PRIMARY KEY, login TEXT NOT NULL UNIQUE, name TEXT NOT NULL
+  id TEXT PRIMARY KEY, login TEXT NOT NULL UNIQUE, name TEXT NOT NULL, settings TEXT NOT NULL DEFAULT '{}'
 ) STRICT;
 -- Changes already made, so that one sent twice only counts once
 CREATE TABLE IF NOT EXISTS ops (
@@ -129,7 +132,8 @@ CREATE TABLE IF NOT EXISTS tasks (
   title TEXT NOT NULL, notes TEXT NOT NULL, due TEXT, opensAt TEXT, proof TEXT NOT NULL, standard TEXT NOT NULL,
   status TEXT NOT NULL DEFAULT 'open', createdAt TEXT NOT NULL, closedAt TEXT, steps TEXT NOT NULL DEFAULT '[]',
   ownerId TEXT, creatorId TEXT, reminded INTEGER NOT NULL DEFAULT 0,
-  locked INTEGER NOT NULL DEFAULT 0, unlockAt TEXT
+  locked INTEGER NOT NULL DEFAULT 0, unlockAt TEXT,
+  firstDue TEXT, maxSnooze INTEGER, strictness TEXT NOT NULL DEFAULT 'normal', cameraOnly INTEGER NOT NULL DEFAULT 0
 ) STRICT;
 CREATE INDEX IF NOT EXISTS tasks_status ON tasks(status, closedAt);
 -- At most one open occurrence of a repeating task
@@ -150,8 +154,8 @@ CREATE INDEX IF NOT EXISTS checks_photo ON checks(photoId);
 const SELECT_TASK = "SELECT t.*, s.repeat FROM tasks t LEFT JOIN series s ON s.id = t.seriesId";
 
 const asTask = (row: unknown): Task => {
-  const { reminded: _, ...r } = row as Omit<Task, "steps" | "locked"> & { steps: string; reminded: number; locked: number };
-  return { ...r, locked: r.locked === 1, steps: JSON.parse(r.steps) as Step[] };
+  const { reminded: _, ...r } = row as Omit<Task, "steps" | "locked" | "cameraOnly"> & { steps: string; reminded: number; locked: number; cameraOnly: number };
+  return { ...r, locked: r.locked === 1, cameraOnly: r.cameraOnly === 1, steps: JSON.parse(r.steps) as Step[] };
 };
 const newStep = ({ id, title, needsPhoto }: StepInput, fromPhoto = false): Step => ({ id: id ?? randomUUID(), title, needsPhoto, done: false, fromPhoto });
 
@@ -188,6 +192,13 @@ export class Store {
     this.#addColumn("tasks", "unlockAt", "TEXT");
     this.#addColumn("photos", "source", "TEXT");
     this.#addColumn("photos", "signature", "TEXT");
+    // And before there were settings
+    this.#addColumn("users", "settings", "TEXT NOT NULL DEFAULT '{}'");
+    this.#addColumn("tasks", "firstDue", "TEXT");
+    this.#addColumn("tasks", "maxSnooze", "INTEGER");
+    this.#addColumn("tasks", "strictness", "TEXT NOT NULL DEFAULT 'normal'");
+    this.#addColumn("tasks", "cameraOnly", "INTEGER NOT NULL DEFAULT 0");
+    this.#db.exec("UPDATE tasks SET firstDue = due WHERE firstDue IS NULL AND due IS NOT NULL");
     this.#now = now;
   }
 
@@ -247,6 +258,15 @@ export class Store {
     return this.#db.prepare("SELECT * FROM users ORDER BY name").all() as unknown as User[];
   }
 
+  settings(userId: string): Settings {
+    const row = this.#db.prepare("SELECT settings FROM users WHERE id = ?").get(userId) as { settings: string } | undefined;
+    return Settings.parse(JSON.parse(row?.settings ?? "{}"));
+  }
+
+  saveSettings(userId: string, settings: Settings): void {
+    this.#db.prepare("UPDATE users SET settings = ? WHERE id = ?").run(JSON.stringify(settings), userId);
+  }
+
   subscribe(userId: string, s: Subscription): void {
     // A device belongs to whoever signed in on it last
     this.#db.prepare("INSERT OR REPLACE INTO subscriptions (endpoint, userId, p256dh, auth) VALUES (?, ?, ?, ?)").run(s.endpoint, userId, s.keys.p256dh, s.keys.auth);
@@ -262,12 +282,18 @@ export class Store {
   }
 
   /**
-   * Tasks that have come due and that nobody has been told about, each given out once. Leaves out those that came due
+   * Tasks that have come due, or will within the time their person wants to be told ahead, and that nobody has been
+   * told about, each given out once. Leaves out those that came due
    * long ago, while the server was off, and those with a photo already in.
    */
   takeDue(): Task[] {
     return this.#tx(() => {
-      const rows = this.#db.prepare(`${SELECT_TASK} WHERE t.status = 'open' AND t.reminded = 0 AND t.due <= ?`).all(this.#iso()).map(asTask);
+      const ahead = new Map(this.users().map((u) => [u.id, this.settings(u.id).remindBefore * 60_000]));
+      const rows = this.#db
+        .prepare(`${SELECT_TASK} WHERE t.status = 'open' AND t.reminded = 0 AND t.due IS NOT NULL`)
+        .all()
+        .map(asTask)
+        .filter((t) => Date.parse(t.due!) - (ahead.get(t.ownerId) ?? 0) <= this.#now());
       for (const t of rows) this.#db.prepare("UPDATE tasks SET reminded = 1 WHERE id = ?").run(t.id);
       const sent = new Set(this.waitingPhotos().filter((p) => p.kind === "after").map((p) => p.taskId));
       return rows.filter((t) => t.ownerId && !sent.has(t.id) && this.#now() - Date.parse(t.due!) < 6 * 3_600_000);
@@ -314,8 +340,9 @@ export class Store {
 
   add(input: TaskInput, creatorId: string): Task {
     return this.#tx(() => {
+      const { lockNew, maxSnooze, strictness, cameraOnly } = this.settings(creatorId);
       const seriesId = input.repeat && input.due ? this.#addSeries(input.repeat, input.due, input.timeZone) : null;
-      return this.#insert({ ...input, id: input.id ?? randomUUID(), ownerId: input.ownerId ?? creatorId, creatorId, seriesId, opensAt: null, locked: false, unlockAt: null, steps: editSteps([], input.steps ?? []) });
+      return this.#insert({ ...input, id: input.id ?? randomUUID(), ownerId: input.ownerId ?? creatorId, creatorId, seriesId, opensAt: null, locked: lockNew, unlockAt: null, maxSnooze, strictness, cameraOnly, steps: editSteps([], input.steps ?? []) });
     });
   }
 
@@ -325,11 +352,11 @@ export class Store {
     return id;
   }
 
-  #insert(t: Pick<Task, "id" | "title" | "notes" | "due" | "proof" | "standard" | "seriesId" | "opensAt" | "steps" | "ownerId" | "creatorId" | "locked" | "unlockAt">): Task {
+  #insert(t: Pick<Task, "id" | "title" | "notes" | "due" | "proof" | "standard" | "seriesId" | "opensAt" | "steps" | "ownerId" | "creatorId" | "locked" | "unlockAt" | keyof TaskRules>): Task {
     const { id } = t;
     this.#db
-      .prepare("INSERT INTO tasks (id, seriesId, title, notes, due, opensAt, proof, standard, createdAt, steps, ownerId, creatorId, locked, unlockAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
-      .run(id, t.seriesId, t.title, t.notes, t.due, t.opensAt, t.proof, t.standard, this.#iso(), JSON.stringify(t.steps), t.ownerId, t.creatorId, t.locked ? 1 : 0, t.unlockAt);
+      .prepare("INSERT INTO tasks (id, seriesId, title, notes, due, opensAt, proof, standard, createdAt, steps, ownerId, creatorId, locked, unlockAt, firstDue, maxSnooze, strictness, cameraOnly) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
+      .run(id, t.seriesId, t.title, t.notes, t.due, t.opensAt, t.proof, t.standard, this.#iso(), JSON.stringify(t.steps), t.ownerId, t.creatorId, t.locked ? 1 : 0, t.unlockAt, t.due, t.maxSnooze, t.strictness, t.cameraOnly ? 1 : 0);
     return this.get(id)!;
   }
 
@@ -346,10 +373,27 @@ export class Store {
         opensAt = null;
       }
       this.#db
-        .prepare("UPDATE tasks SET seriesId = ?, title = ?, notes = ?, due = ?, opensAt = ?, proof = ?, standard = ?, steps = ?, ownerId = ?, reminded = reminded AND due IS ? WHERE id = ?")
-        .run(seriesId, input.title, input.notes, input.due, opensAt, input.proof, input.standard, JSON.stringify(input.steps ? editSteps(task.steps, input.steps) : task.steps), input.ownerId ?? task.ownerId, input.due, id);
+        .prepare("UPDATE tasks SET seriesId = ?, title = ?, notes = ?, due = ?, opensAt = ?, proof = ?, standard = ?, steps = ?, ownerId = ?, reminded = reminded AND due IS ?, firstDue = coalesce(firstDue, ?) WHERE id = ?")
+        .run(seriesId, input.title, input.notes, input.due, opensAt, input.proof, input.standard, JSON.stringify(input.steps ? editSteps(task.steps, input.steps) : task.steps), input.ownerId ?? task.ownerId, input.due, input.due, id);
       return this.get(id);
     });
+  }
+
+  /** The latest a task can be put off to. Null: no limit. */
+  latestDue(task: Task): string | null {
+    if (!task.firstDue) return null;
+    const limits = task.maxSnooze === null ? [] : [Date.parse(task.firstDue) + task.maxSnooze * 3_600_000];
+    if (task.seriesId) {
+      // Past the next run, there would be two to do at once
+      const s = this.#db.prepare("SELECT start, timeZone, repeat FROM series WHERE id = ?").get(task.seriesId) as { start: string; timeZone: string; repeat: Repeat };
+      limits.push(Date.parse(nextDue(s.start, s.timeZone, s.repeat, Date.parse(task.firstDue))) - 60_000);
+    }
+    return limits.length ? new Date(Math.min(...limits)).toISOString() : null;
+  }
+
+  /** Put an open task off, this time only: a repeating one keeps its rhythm. */
+  snooze(id: string, until: string): void {
+    this.#db.prepare("UPDATE tasks SET due = ?, reminded = 0 WHERE id = ? AND status = 'open'").run(until, id);
   }
 
   /** Lock an open task, for good or until `unlockAt`. */

@@ -387,3 +387,50 @@ test("the first person to sign in takes over tasks from before sign-in was on", 
   assert.deepEqual(store.users().map((u) => u.name), ["Alice"]);
   assert.equal(store.open(store.signIn("bob@example.com", "Bob").id).length, 0);
 });
+
+// ---- Settings ----
+
+const settings = { lockNew: false, maxSnooze: 24, strictness: "strict", cameraOnly: false, detail: "normal", photos: "normal", remindBefore: 0 };
+
+test("a task keeps the rules it was added with, so loosening the settings is no way out", async (t) => {
+  const { call } = await app(t);
+  const due = new Date(Date.now() + HOUR).toISOString(), later = (h: number) => new Date(Date.parse(due) + h * HOUR).toISOString();
+  assert.equal((await call("PUT", "/api/settings", { ...settings, strictness: "x" })).status, 400);
+  await call("PUT", "/api/settings", settings);
+  const task = input({ due });
+  const { id, strictness } = (await call("POST", "/api/tasks", task)).data.open[0];
+  assert.equal(strictness, "strict");
+  await call("PUT", "/api/settings", { ...settings, maxSnooze: null });
+  const snooze = (until: string) => call("POST", `/api/tasks/${id}/snooze`, { until });
+  assert.equal((await snooze(later(20))).data.open[0].due, later(20));
+  // The limit counts from the first due time, not from the last snooze
+  assert.equal((await snooze(later(30))).status, 409);
+  assert.equal((await call("PUT", `/api/tasks/${id}`, { ...task, due: later(30) })).status, 409);
+  assert.equal((await call("PUT", `/api/tasks/${id}`, { ...task, due: null })).status, 409);
+  assert.equal((await call("PUT", `/api/tasks/${id}`, { ...task, title: "Renamed", due: later(20) })).status, 200);
+  assert.equal((await snooze(later(24))).status, 200);
+});
+
+test("snoozing a repeat moves this run only, and not past the next", async (t) => {
+  const { call } = await app(t);
+  const due = new Date(Date.now() + HOUR).toISOString();
+  const { id } = (await call("POST", "/api/tasks", { ...input({ due, repeat: "daily" }), timeZone: "UTC" })).data.open[0];
+  const until = (h: number) => ({ until: new Date(Date.parse(due) + h * HOUR).toISOString() });
+  assert.equal((await call("POST", `/api/tasks/${id}/snooze`, until(25))).status, 409);
+  assert.equal((await call("POST", `/api/tasks/${id}/snooze`, until(3))).status, 200);
+  const next = (await call("POST", `/api/tasks/${id}/done`)).data.open[0];
+  assert.equal(next.due, until(24).until);
+  assert.equal(next.firstDue, next.due);
+});
+
+test("new tasks can be locked from the start, and take photos from the app's camera only", async (t) => {
+  const { call } = await app(t);
+  await call("PUT", "/api/settings", { ...settings, lockNew: true, cameraOnly: true });
+  const { id, locked } = (await call("POST", "/api/tasks", input({ proof: "photo", due: new Date(Date.now() + HOUR).toISOString() }))).data.open[0];
+  assert.equal(locked, true);
+  assert.equal((await call("POST", `/api/tasks/${id}/snooze`, { until: new Date(Date.now() + 2 * HOUR).toISOString() })).status, 409);
+  const path = `tasks/${id}/photos/after`;
+  assert.equal((await call("POST", `/api/${path}`, JPEG)).status, 409);
+  assert.equal((await call("POST", `/api/${path}`, JPEG, await sign(path, "existing", JPEG))).status, 409);
+  assert.equal((await call("POST", `/api/${path}`, JPEG, await sign(path, "camera", JPEG))).status, 200);
+});

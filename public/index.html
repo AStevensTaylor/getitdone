@@ -29,6 +29,7 @@
 
 <footer id="footer" hidden>
   <span id="me"></span>
+  <button type="button" id="open-settings">Settings</button>
   <button type="button" id="reminders" hidden></button>
 </footer>
 
@@ -84,6 +85,73 @@
       <button type="button" class="cancel">Cancel</button>
       <button class="primary" id="save">Save</button>
     </div>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="snooze" aria-labelledby="snooze-title">
+  <h2 id="snooze-title">Put it off until</h2>
+  <div class="choices"></div>
+  <div class="actions"><button type="button" class="cancel">Cancel</button></div>
+</dialog>
+
+<dialog id="settings" aria-labelledby="settings-title">
+  <form method="dialog">
+    <h2 id="settings-title">Settings</h2>
+    <fieldset>
+      <legend>New tasks. Tasks you've already added keep the rules they were added with, so changing these isn't a way out.</legend>
+      <label class="choice"><input type="checkbox" name="lockNew"> <span>Lock every task when I add it</span></label>
+      <label>Tasks can be put off
+        <select name="maxSnooze">
+          <option value="0">Not at all</option>
+          <option value="1">By up to 1 hour</option>
+          <option value="3">By up to 3 hours</option>
+          <option value="24">By up to 1 day</option>
+          <option value="72">By up to 3 days</option>
+          <option value="168">By up to 1 week</option>
+          <option value="">As long as I like</option>
+        </select>
+      </label>
+      <label>Photo checks
+        <select name="strictness">
+          <option value="lenient">Lenient: the main point is enough</option>
+          <option value="normal">Normal: what the task asks for</option>
+          <option value="strict">Strict: nothing slips through</option>
+        </select>
+      </label>
+      <label class="choice"><input type="checkbox" name="cameraOnly"> <span>Only accept photos taken in the app</span></label>
+    </fieldset>
+    <fieldset>
+      <legend>Planning</legend>
+      <label>Break tasks down
+        <select name="detail">
+          <option value="none">Never, unless I ask</option>
+          <option value="few">Into a few big steps</option>
+          <option value="normal">When it helps</option>
+          <option value="many">Into lots of small steps</option>
+        </select>
+      </label>
+      <label>Ask for photos
+        <select name="photos">
+          <option value="fewer">As little as possible</option>
+          <option value="normal">When it helps</option>
+          <option value="more">Whenever possible</option>
+        </select>
+      </label>
+    </fieldset>
+    <label>Remind me
+      <select name="remindBefore">
+        <option value="0">When it's due</option>
+        <option value="15">15 minutes before</option>
+        <option value="60">1 hour before</option>
+        <option value="180">3 hours before</option>
+        <option value="1440">1 day before</option>
+      </select>
+    </label>
+    <p class="error" role="alert"></p>
+    <div class="actions">
+      <button type="button" class="cancel">Cancel</button>
+      <button class="primary">Save</button>
     </div>
   </form>
 </dialog>
