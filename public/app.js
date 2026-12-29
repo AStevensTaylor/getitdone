@@ -401,6 +401,7 @@ function card(task) {
   if (task.due && !task.locked && (isManaged(task) || task.maxSnooze !== null) && snoozes(task).length) more.push(button("Snooze", () => snooze(task), "quiet"));
   if (task.repeat && !task.locked) more.push(button("Skip", () => confirm(`Skip "${task.title}" this time?`) && change(task, "POST", `tasks/${task.id}/skip`), "quiet"));
   if (!fixed) more.push(button("Edit", () => edit(task), "quiet"));
+  more.push(button("Duplicate", () => duplicate(task), "quiet"));
   if (!fixed) more.push(button("Delete", () => remove(task), "quiet"));
 
   return el("article", { className: "task" },
@@ -425,7 +426,9 @@ function closedRow(task, open) {
     photos(task),
     result(task),
     steps(task),
-    isManaged(task) && el("div", { className: "buttons" }, el("button", { type: "button", className: "quiet", textContent: "Delete", onclick: () => remove(task) })),
+    el("div", { className: "buttons" },
+      el("button", { type: "button", className: "quiet", textContent: "Duplicate", onclick: () => duplicate(task) }),
+      isManaged(task) && el("button", { type: "button", className: "quiet", textContent: "Delete", onclick: () => remove(task) })),
   );
   row.dataset.id = task.id;
   return row;
@@ -652,11 +655,36 @@ function showPlaces(chosen) {
 }
 let editing = null;
 
-function edit(task) {
-  editing = task;
+/** When a copy of a task is due: at the original's time, or if that has passed, the next day it fits. */
+function dueAgain(due, repeat) {
+  if (!due) return null;
+  const was = new Date(due), now = Date.now();
+  let next = was;
+  for (let n = 1; next.getTime() <= now || (n > 1 && repeat === "weekdays" && next.getDay() % 6 === 0); n++) {
+    next = new Date(was);
+    if (repeat === "monthly") {
+      // The 31st becomes the last day of a shorter month
+      next.setDate(1);
+      next.setMonth(was.getMonth() + n);
+      next.setDate(Math.min(was.getDate(), new Date(next.getFullYear(), next.getMonth() + 1, 0).getDate()));
+    } else next.setDate(was.getDate() + n * (repeat === "weekly" || repeat === "fortnightly" ? 7 : 1));
+  }
+  return next.toISOString();
+}
+
+function duplicate(task) {
+  // A place that someone else saved can only be used in their tasks
+  const place = state.places?.find((p) => p.id === task.place?.id) ?? null;
+  edit(null, { ...task, place, due: dueAgain(task.due, task.repeat), steps: task.steps.map(({ title, needsPhoto }) => ({ title, needsPhoto })) });
+}
+
+/** Open the editor for a task, or for a new one, filled in from `copy` if there is one. */
+function edit(original, copy = null) {
+  editing = original;
+  const task = original ?? copy;
   form.reset();
   editorError();
-  $("#editor-title").textContent = task ? "Edit task" : "Add task";
+  $("#editor-title").textContent = original ? "Edit task" : copy ? "Duplicate task" : "Add task";
   if (task) {
     for (const name of ["title", "notes", "proof", "standard"]) field(name).value = task[name];
     field("size").value = task.size;
@@ -671,7 +699,7 @@ function edit(task) {
   showPlaces(task?.place);
   syncStandard();
   $("#step-rows").replaceChildren(...(task?.steps ?? []).map(stepRow));
-  $("#save").textContent = !task && state.settings?.lockNew ? "Save and lock" : "Save";
+  $("#save").textContent = !original && state.settings?.lockNew ? "Save and lock" : "Save";
   showFields(Boolean(task));
   editor.showModal();
 }
@@ -836,6 +864,7 @@ $("#open-settings").onclick = () => {
   }
   $(".error", settingsForm).textContent = "";
   showPlaceList();
+  void showInstall();
   $("#settings").showModal();
 };
 $(".cancel", settingsForm).onclick = () => $("#settings").close();
@@ -856,6 +885,40 @@ settingsForm.onsubmit = async (event) => {
   } catch (e) {
     $(".error", settingsForm).textContent = e.message;
   }
+};
+
+// ---- Install ----
+
+// Browsers that can install the app say so with this event, and only then can a button do it
+let installPrompt = null;
+window.addEventListener("beforeinstallprompt", (event) => {
+  event.preventDefault();
+  installPrompt = event;
+  void showInstall();
+});
+window.addEventListener("appinstalled", () => {
+  installPrompt = null;
+  void showInstall();
+});
+
+async function showInstall() {
+  const installed = matchMedia("(display-mode: standalone)").matches || navigator.standalone === true;
+  const android = /Android/.test(navigator.userAgent);
+  // iPads call themselves Macs, but no Mac has a touch screen
+  const apple = /iPhone|iPad/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
+  const apk = android && (await fetch("/getitdone.apk", { method: "HEAD" }).then((r) => r.ok, () => false));
+  $("#install-android").hidden = $("#install-apk").hidden = !apk;
+  $("#install-web").hidden = installed || !installPrompt;
+  const how = $("#install-how");
+  how.hidden = installed || Boolean(installPrompt) || apk;
+  how.textContent = apple ? "Tap the Share button, then \"Add to Home Screen\"." : "Open your browser's menu and choose \"Install app\" or \"Add to Home Screen\". If it isn't there, this browser can't install it, or it's installed already.";
+  $("#install").hidden = installed && !apk;
+}
+$("#install-web").onclick = async () => {
+  const asked = installPrompt;
+  installPrompt = null; // It only works once; the browser sends another if it's turned down
+  await asked.prompt();
+  void showInstall();
 };
 
 // ---- Progress ----

@@ -1,0 +1,160 @@
+import DateTimePicker, { DateTimePickerAndroid } from "@react-native-community/datetimepicker";
+import * as Crypto from "expo-crypto";
+import { File } from "expo-file-system";
+import { useState } from "react";
+import { Image, View } from "react-native";
+import { Camera } from "./Camera";
+import { api, change, sendPhoto, useData, type Shot } from "./data";
+import type { Proof, Repeat, Size, Step, Task, TaskBody } from "./model";
+import { AddPlace } from "./Places";
+import { Button, Choice, Field, Page, s, T, Tick } from "./ui";
+import { dueAgain, timeZone, when } from "./when";
+
+void DateTimePicker;
+
+type DraftStep = Pick<Step, "id" | "title" | "needsPhoto" | "fromPhoto">;
+interface Draft { title: string; notes: string; due: string | null; repeat: Repeat | null; size: Size; proof: Proof; standard: string; placeId: string | null; ownerId: string; steps: DraftStep[] }
+type Plan = Omit<Draft, "ownerId" | "steps"> & { steps: Array<Omit<DraftStep, "id">> };
+
+function pickDue(from: string | null, done: (iso: string) => void) {
+  const start = from ? new Date(from) : new Date(new Date().setHours(18, 0, 0, 0));
+  DateTimePickerAndroid.open({
+    value: start, mode: "date",
+    onChange: (event, day) => {
+      if (event.type !== "set" || !day) return;
+      DateTimePickerAndroid.open({
+        value: start, mode: "time", is24Hour: true,
+        onChange: (e, clock) => {
+          if (e.type === "set" && clock) done(new Date(day.getFullYear(), day.getMonth(), day.getDate(), clock.getHours(), clock.getMinutes()).toISOString());
+        },
+      });
+    },
+  });
+}
+
+/** Edit a task, or add one, filled in from `copy` if there is one. */
+export function Editor({ task, copy, onClose }: { task: Task | null; copy: Task | null; onClose: () => void }) {
+  const { state } = useData();
+  const me = state!.me;
+  const blank: Draft = { title: "", notes: "", due: null, repeat: null, size: "small", proof: "none", standard: "", placeId: null, ownerId: me, steps: [] };
+  const [draft, setDraft] = useState<Draft | null>(() => {
+    if (task) return { ...task, placeId: task.place?.id ?? null };
+    if (!copy) return null;
+    return {
+      ...copy, due: dueAgain(copy.due, copy.repeat), steps: copy.steps.map((x) => ({ id: Crypto.randomUUID(), title: x.title, needsPhoto: x.needsPhoto, fromPhoto: false })),
+      // A place that someone else saved can only be used in their tasks
+      placeId: state!.places.find((p) => p.id === copy.place?.id)?.id ?? null,
+    };
+  });
+  const [words, setWords] = useState("");
+  const [photo, setPhoto] = useState<Shot | null>(null);
+  const [camera, setCamera] = useState(false);
+  const [adding, setAdding] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const set = (part: Partial<Draft>) => setDraft((d) => ({ ...(d ?? blank), ...part }));
+
+  const plan = async () => {
+    if (!words.trim() && !photo) return setError("What needs doing?");
+    setBusy(true);
+    setError("");
+    try {
+      const p = await api<Plan>("POST", "plan", { description: words.trim(), timeZone: timeZone(), photo: photo ? await new File(photo.uri).base64() : null });
+      setDraft({ ...blank, ...p, steps: p.steps.map((x) => ({ ...x, id: Crypto.randomUUID() })) });
+    } catch (e) {
+      setError((e as Error).message);
+    }
+    setBusy(false);
+  };
+
+  if (camera) return <Camera title="How it looks now" cameraOnly={state!.settings.cameraOnly} onClose={() => setCamera(false)} onUse={(shot) => { setPhoto(shot); setCamera(false); }} />;
+  if (adding) return <AddPlace onClose={(id) => { setAdding(false); if (id) set({ placeId: id }); }} />;
+
+  if (!draft) {
+    return (
+      <Page
+        title="Add task"
+        onClose={onClose}
+        footer={
+          <>
+            <Button label="By hand" disabled={busy} onPress={() => { setError(""); setDraft({ ...blank, title: words.trim().slice(0, 120) }); }} />
+            <Button kind="primary" label={busy ? "Planning…" : "Plan it"} busy={busy} onPress={() => void plan()} />
+          </>
+        }
+      >
+        <Field label="What needs doing?" value={words} onChangeText={setWords} multiline maxLength={2000} autoFocus style={{ minHeight: 130 }} placeholder="Clean the kitchen properly every Sunday evening, including the oven" />
+        {photo ? (
+          <View style={[s.row, { marginBottom: 12 }]}>
+            <Image source={{ uri: photo.uri }} style={{ width: 110, height: 82, borderRadius: 8 }} accessibilityLabel="How it looks now" />
+            <Button kind="quiet" label="Remove" onPress={() => setPhoto(null)} />
+          </View>
+        ) : (
+          <View style={{ marginBottom: 12, alignItems: "flex-start" }}><Button label="Add a photo of how it looks now" onPress={() => setCamera(true)} /></View>
+        )}
+        <T kind="soft">Say it however you like. You'll see the due time, steps and checks before it's saved.</T>
+        {!!error && <T kind="error" style={{ marginTop: 10 }}>{error}</T>}
+      </Page>
+    );
+  }
+
+  const save = async () => {
+    const title = draft.title.trim();
+    if (!title) return setError("What needs doing?");
+    if (draft.repeat && !draft.due) return setError("Pick when it's first due, so it can repeat from then.");
+    if (draft.proof === "place" && !draft.placeId) return setError("Pick where to be.");
+    // A step that now asks for different proof is a new one, as its old photo doesn't answer it
+    const steps = draft.steps.filter((x) => x.title.trim()).map((x) => {
+      const was = task?.steps.find((o) => o.id === x.id);
+      const id = was && x.needsPhoto && (!was.needsPhoto || was.title !== x.title.trim()) ? Crypto.randomUUID() : x.id;
+      return { id, title: x.title.trim(), needsPhoto: x.needsPhoto, fromPhoto: x.fromPhoto };
+    });
+    const body: TaskBody = {
+      id: task?.id ?? Crypto.randomUUID(), title, notes: draft.notes.trim(), due: draft.due, repeat: draft.repeat, size: draft.size, proof: draft.proof,
+      standard: draft.standard.trim(), placeId: draft.proof === "place" ? draft.placeId : null, ownerId: draft.ownerId, timeZone: timeZone(), steps,
+    };
+    change(body, task ? "PUT" : "POST", task ? `tasks/${task.id}` : "tasks", body);
+    onClose();
+    // They've taken the before photo already
+    if (!task && photo && body.proof === "before_after" && body.ownerId === me) await sendPhoto(body, "photos/before", photo);
+  };
+  const step = (id: string, part: Partial<DraftStep>) => set({ steps: draft.steps.map((x) => (x.id === id ? { ...x, ...part } : x)) });
+  const places = [...state!.places];
+  if (task?.place && !places.some((p) => p.id === task.place!.id)) places.push(task.place);
+
+  return (
+    <Page title={task ? "Edit task" : copy ? "Duplicate task" : "Check the plan"} onClose={onClose} footer={<><Button label="Cancel" onPress={onClose} /><Button kind="primary" label={!task && state!.settings.lockNew ? "Save and lock" : "Save"} onPress={() => void save()} /></>}>
+      <Field label="What needs doing?" value={draft.title} onChangeText={(title) => set({ title })} maxLength={120} />
+      <Field label="Notes" value={draft.notes} onChangeText={(notes) => set({ notes })} multiline maxLength={1000} />
+      {state!.people.length > 1 && <Choice label="For" value={draft.ownerId} onChange={(ownerId) => set({ ownerId })} options={state!.people.map((p) => [p.id, p.id === me ? "Me" : p.name] as const)} />}
+      <View style={s.field}>
+        <T kind="soft">Due</T>
+        <View style={s.row}>
+          <Button label={draft.due ? when(draft.due) : "Pick a time"} onPress={() => pickDue(draft.due, (due) => set({ due }))} />
+          {draft.due && <Button kind="quiet" label="Clear" onPress={() => set({ due: null })} />}
+        </View>
+      </View>
+      <Choice<Repeat | null> label="Repeats" value={draft.repeat} onChange={(repeat) => set({ repeat })} options={[[null, "Just once"], ["daily", "Every day"], ["weekdays", "Weekdays"], ["weekly", "Every week"], ["fortnightly", "Every two weeks"], ["monthly", "Every month"]]} />
+      <Choice<Size> label="How big is it?" value={draft.size} onChange={(size) => set({ size })} options={[["tiny", "Tiny, 10"], ["small", "Small, 20"], ["medium", "Medium, 30"], ["large", "Large, 50"], ["huge", "Huge, 80"]]} />
+      <Choice<Proof> label="How is it checked?" value={draft.proof} onChange={(proof) => set({ proof })} options={[["none", "I tick it off"], ["photo", "A photo when it's done"], ["before_after", "Before and after photos"], ["place", "Being there"]]} />
+      {(draft.proof === "photo" || draft.proof === "before_after") && <Field label="What must the photo show?" value={draft.standard} onChangeText={(standard) => set({ standard })} multiline maxLength={500} />}
+      {draft.proof === "place" && (
+        <View>
+          {places.length > 0 && <Choice label="Where?" value={draft.placeId} onChange={(placeId) => set({ placeId })} options={places.map((p) => [p.id, p.name] as const)} />}
+          <View style={{ alignItems: "flex-start", marginBottom: 16 }}><Button label="Add a place" onPress={() => setAdding(true)} /></View>
+        </View>
+      )}
+      <T kind="soft">Steps. Tick "Photo" for steps you want checked.</T>
+      {draft.steps.map((x, i) => (
+        <View key={x.id} style={{ marginTop: 10 }}>
+          <Field label={`Step ${i + 1}`} value={x.title} onChangeText={(title) => step(x.id, { title })} maxLength={200} style={{ marginBottom: -10 }} />
+          <View style={[s.row, { justifyContent: "space-between" }]}>
+            <View style={{ flex: 1 }}><Tick label="Photo" checked={x.needsPhoto} onChange={(needsPhoto) => step(x.id, { needsPhoto })} /></View>
+            <Button kind="quiet" label="Remove" onPress={() => set({ steps: draft.steps.filter((o) => o.id !== x.id) })} />
+          </View>
+        </View>
+      ))}
+      <View style={{ alignItems: "flex-start", marginTop: 10 }}><Button label="Add a step" onPress={() => set({ steps: [...draft.steps, { id: Crypto.randomUUID(), title: "", needsPhoto: false, fromPhoto: false }] })} /></View>
+      {!!error && <T kind="error" style={{ marginTop: 12 }}>{error}</T>}
+    </Page>
+  );
+}

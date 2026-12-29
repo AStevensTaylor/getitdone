@@ -1,0 +1,62 @@
+import { useState } from "react";
+import { Linking, View } from "react-native";
+import { api, setState, useData, verification } from "./data";
+import type { Settings as Values, State } from "./model";
+import { AddPlace } from "./Places";
+import { Button, Choice, Page, s, T, Tick } from "./ui";
+
+export function Settings({ onClose, onServer }: { onClose: () => void; onServer: () => void }) {
+  const { state, server } = useData();
+  const [v, setV] = useState<Values>(state!.settings);
+  const [adding, setAdding] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const set = (part: Partial<Values>) => setV({ ...v, ...part });
+  const work = async (fn: () => Promise<void>) => {
+    setBusy(true);
+    setError("");
+    try {
+      await fn();
+    } catch (e) {
+      setError((e as Error).message);
+    }
+    setBusy(false);
+  };
+  // The browser downloads it, and Android asks before installing it over this one
+  const update = async () => {
+    const there = await fetch(`${server}/getitdone.apk`, { method: "HEAD" }).then((r) => r.ok, () => null);
+    if (there === null) throw new Error("This needs a connection to your server. Is Tailscale on?");
+    if (!there) throw new Error("Your server doesn't have the Android app to download.");
+    await Linking.openURL(`${server}/getitdone.apk`);
+  };
+  const { ok, why } = verification();
+  if (adding) return <AddPlace onClose={() => setAdding(false)} />;
+  return (
+    <Page title="Settings" onClose={onClose} footer={<Button kind="primary" label="Save" busy={busy} onPress={() => void work(async () => { setState(await api<State>("PUT", "settings", v)); onClose(); })} />}>
+      <T kind="heading" style={{ marginTop: 0 }}>New tasks</T>
+      <T kind="soft">Tasks you've already added keep the rules they were added with, so changing these isn't a way out.</T>
+      <Tick label="Lock every task when I add it" checked={v.lockNew} onChange={(lockNew) => set({ lockNew })} />
+      <Tick label="Only accept photos taken in the app" checked={v.cameraOnly} onChange={(cameraOnly) => set({ cameraOnly })} />
+      <Choice<number | null> label="Tasks can be put off" value={v.maxSnooze} onChange={(maxSnooze) => set({ maxSnooze })} options={[[0, "Not at all"], [1, "1 hour"], [3, "3 hours"], [24, "1 day"], [72, "3 days"], [168, "1 week"], [null, "As long as I like"]]} />
+      <Choice label="Photo checks" value={v.strictness} onChange={(strictness) => set({ strictness })} options={[["lenient", "Lenient"], ["normal", "Normal"], ["strict", "Strict"]]} />
+      <T kind="heading">Planning</T>
+      <Choice label="Break tasks down" value={v.detail} onChange={(detail) => set({ detail })} options={[["none", "Never, unless I ask"], ["few", "A few big steps"], ["normal", "When it helps"], ["many", "Lots of small steps"]]} />
+      <Choice label="Ask for photos" value={v.photos} onChange={(photos) => set({ photos })} options={[["fewer", "As little as possible"], ["normal", "When it helps"], ["more", "Whenever possible"]]} />
+      <Choice label="Remind me" value={v.remindBefore} onChange={(remindBefore) => set({ remindBefore })} options={[[0, "When it's due"], [15, "15 minutes before"], [60, "1 hour before"], [180, "3 hours before"], [1440, "1 day before"]]} />
+      <T kind="heading">Places</T>
+      {state!.places.map((p) => (
+        <View key={p.id} style={[s.row, { justifyContent: "space-between" }]}>
+          <T style={{ flex: 1 }}>{p.name}</T>
+          <Button kind="quiet" label="Remove" disabled={busy} onPress={() => void work(async () => setState(await api<State>("DELETE", `places/${p.id}`)))} />
+        </View>
+      ))}
+      <View style={{ alignItems: "flex-start" }}><Button label="Add a place" onPress={() => setAdding(true)} /></View>
+      <T kind="heading">This phone</T>
+      <T kind="soft">{ok ? "Verified: photos are signed in this phone's secure hardware." : `Not verified${why ? `: ${why}` : " yet."}`}</T>
+      <T kind="soft">{`Server: ${server}`}</T>
+      <View style={{ alignItems: "flex-start", marginTop: 8 }}><Button label="Change server" onPress={onServer} /></View>
+      <View style={{ alignItems: "flex-start", marginTop: 8 }}><Button label="Download the latest version" disabled={busy} onPress={() => void work(update)} /></View>
+      {!!error && <T kind="error" style={{ marginTop: 10 }}>{error}</T>}
+    </Page>
+  );
+}

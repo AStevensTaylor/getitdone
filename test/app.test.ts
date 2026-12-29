@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import type { AddressInfo } from "node:net";
+import { writeFileSync } from "node:fs";
 import { request } from "node:http";
+import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { createApp } from "../server/app.ts";
 import { Checker } from "../server/checker.ts";
@@ -9,14 +11,14 @@ import { Notifier } from "../server/notify.ts";
 import { Store } from "../server/store.ts";
 import { FakePush, FakeVision, input, JPEG, subscription, tempDir } from "./helpers.ts";
 
-async function app(t: TestContext, auth: AuthMode = "local") {
+async function app(t: TestContext, auth: AuthMode = "local", apk?: string) {
   const dataDir = tempDir(t);
   const store = new Store(dataDir);
   const vision = new FakeVision();
   const push = new FakePush();
   const notifier = new Notifier(store, push);
   const checker = new Checker(store, vision, notifier);
-  const server = createApp({ store, checker, vision, notifier, push, maps: { tile: async () => Buffer.from("png"), find: async (q) => [{ name: q, lat: 1, lon: 2 }] }, auth });
+  const server = createApp({ store, checker, vision, notifier, push, maps: { tile: async () => Buffer.from("png"), find: async (q) => [{ name: q, lat: 1, lon: 2 }] }, auth, apk });
   await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
   t.after(async () => { server.closeAllConnections(); server.close(); await checker.run(); store.close(); });
   const port = (server.address() as AddressInfo).port;
@@ -475,6 +477,26 @@ test("a photo can go along with a description, or stand in for one", async (t) =
   assert.equal((await plan("x", Buffer.from("not a photo").toString("base64"))).status, 415);
   assert.equal((await plan("", JPEG.toString("base64"))).status, 200);
   assert.deepEqual(vision.calls.map((c) => c.hasBefore), [true]);
+});
+
+test("the map page the Android app shows is served", async (t) => {
+  const { call } = await app(t);
+  for (const [path, type] of [["/map.html", "text/html"], ["/map.js", "text/javascript"], ["/map.css", "text/css"]] as const) {
+    const answer = await call("GET", path);
+    assert.equal(answer.status, 200, path);
+    assert.ok(answer.headers.get("content-type")!.startsWith(type), path);
+  }
+});
+
+test("the Android app can be downloaded once it's there", async (t) => {
+  const apk = join(tempDir(t), "app.apk");
+  const { call } = await app(t, "local", apk);
+  assert.equal((await call("HEAD", "/getitdone.apk")).status, 404);
+  writeFileSync(apk, "an app");
+  assert.equal((await call("HEAD", "/getitdone.apk")).headers.get("content-length"), "6");
+  const got = await call("GET", "/getitdone.apk");
+  assert.equal(got.headers.get("content-type"), "application/vnd.android.package-archive");
+  assert.equal(got.data, "an app");
 });
 
 test("only real map tiles are passed on", async (t) => {

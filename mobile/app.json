@@ -1,0 +1,29 @@
+{
+  "expo": {
+    "name": "GetItDone",
+    "slug": "getitdone",
+    "version": "0.1.0",
+    "scheme": "getitdone",
+    "orientation": "portrait",
+    "userInterfaceStyle": "automatic",
+    "icon": "../assets/icon-512.png",
+    "platforms": ["android"],
+    "android": {
+      "package": "app.getitdone",
+      "versionCode": 1,
+      "allowBackup": false,
+      "adaptiveIcon": { "foregroundImage": "../assets/icon-512.png", "backgroundColor": "#a84f05" },
+      "permissions": ["android.permission.USE_EXACT_ALARM", "android.permission.POST_NOTIFICATIONS"],
+      "blockedPermissions": ["android.permission.RECORD_AUDIO", "android.permission.READ_EXTERNAL_STORAGE", "android.permission.WRITE_EXTERNAL_STORAGE", "android.permission.SYSTEM_ALERT_WINDOW"]
+    },
+    "plugins": [
+      ["expo-camera", { "cameraPermission": "Take photos that prove a task is done.", "recordAudioAndroid": false }],
+      ["expo-location", { "locationWhenInUsePermission": "Check in at a place to finish a task." }],
+      "expo-notifications",
+      "expo-sqlite",
+      "expo-image-picker",
+      "expo-background-task",
+      ["expo-build-properties", { "android": { "minSdkVersion": 28 } }]
+    ]
+  }
+}

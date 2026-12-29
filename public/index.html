@@ -141,6 +141,13 @@
 <dialog id="settings" aria-labelledby="settings-title">
   <form method="dialog">
     <h2 id="settings-title">Settings</h2>
+    <fieldset id="install" hidden>
+      <legend><b>Install app</b></legend>
+      <p id="install-android" class="soft" hidden>The Android app also signs your photos in the phone's secure hardware. Android may ask you to allow installs from this browser.</p>
+      <a id="install-apk" class="button" href="/getitdone.apk" download hidden>Download the Android app</a>
+      <button type="button" id="install-web" hidden>Install the web app</button>
+      <p id="install-how" class="soft" hidden></p>
+    </fieldset>
     <fieldset>
       <legend><b>New tasks</b><br>Tasks you've already added keep the rules they were added with, so changing these isn't a way out.</legend>
       <label class="choice"><input type="checkbox" name="lockNew"> <span>Lock every task when I add it</span></label>

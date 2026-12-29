@@ -1,0 +1,31 @@
+import type { Repeat } from "./model";
+
+export const startOfDay = (offset = 0) => {
+  const d = new Date();
+  return new Date(d.getFullYear(), d.getMonth(), d.getDate() + offset).getTime();
+};
+export function when(value: string | Date): string {
+  const d = new Date(value), t = d.getTime();
+  const clock = d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  const day = [-1, 0, 1].find((n) => t >= startOfDay(n) && t < startOfDay(n + 1));
+  if (day !== undefined) return `${["yesterday", "today", "tomorrow"][day + 1]} ${clock}`;
+  return `${d.toLocaleDateString([], { weekday: "short", day: "numeric", month: "short" })} ${clock}`;
+}
+export const timeZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone;
+
+/** When a copy of a task is due: at the original's time, or if that has passed, the next day it fits. */
+export function dueAgain(due: string | null, repeat: Repeat | null): string | null {
+  if (!due) return null;
+  const was = new Date(due), now = Date.now();
+  let next = was;
+  for (let n = 1; next.getTime() <= now || (n > 1 && repeat === "weekdays" && next.getDay() % 6 === 0); n++) {
+    next = new Date(was);
+    if (repeat === "monthly") {
+      // The 31st becomes the last day of a shorter month
+      next.setDate(1);
+      next.setMonth(was.getMonth() + n);
+      next.setDate(Math.min(was.getDate(), new Date(next.getFullYear(), next.getMonth() + 1, 0).getDate()));
+    } else next.setDate(was.getDate() + n * (repeat === "weekly" || repeat === "fortnightly" ? 7 : 1));
+  }
+  return next.toISOString();
+}

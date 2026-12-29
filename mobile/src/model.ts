@@ -1,0 +1,112 @@
+// What the server sends, and what it will look like once the changes still on this phone have reached it.
+
+export type Proof = "none" | "photo" | "before_after" | "place";
+export type Repeat = "daily" | "weekdays" | "weekly" | "fortnightly" | "monthly";
+export type Size = "tiny" | "small" | "medium" | "large" | "huge";
+export type Source = "camera" | "screenshot" | "existing";
+
+export interface Check { verdict: "pass" | "fail"; reason: string; missing: string[] }
+export interface Photo {
+  id: string;
+  source: Source | null;
+  verified: boolean;
+  check: Check | null;
+  /** On this phone, not sent yet. */
+  uri?: string;
+}
+export interface Step { id: string; title: string; needsPhoto: boolean; fromPhoto: boolean; done: boolean; photo: Photo | null }
+export interface Place { id: string; name: string; lat?: number; lon?: number }
+export interface Task {
+  id: string; title: string; notes: string; due: string | null; firstDue: string | null; latestDue: string | null; repeat: Repeat | null;
+  size: Size; proof: Proof; standard: string; place: Place | null; ownerId: string; creatorId: string;
+  status: "open" | "done" | "missed" | "skipped"; opensAt: string | null; closedAt: string | null;
+  locked: boolean; unlockAt: string | null; maxSnooze: number | null; strictness: string; cameraOnly: boolean;
+  steps: Step[]; before: Photo | null; after: Photo | null; points: number; run: number;
+}
+export interface Settings {
+  lockNew: boolean; maxSnooze: number | null; strictness: string; cameraOnly: boolean; detail: string; photos: string; remindBefore: number;
+}
+export interface State {
+  me: string; people: Array<{ id: string; name: string }>; settings: Settings; places: Place[];
+  open: Task[]; given: Task[]; closed: Task[]; problem: string | null;
+}
+export interface TaskBody {
+  id: string; title: string; notes: string; due: string | null; repeat: Repeat | null; size: Size; proof: Proof; standard: string;
+  placeId: string | null; ownerId: string; timeZone: string; steps: Array<Pick<Step, "id" | "title" | "needsPhoto" | "fromPhoto">>;
+}
+/** A change on its way to the server. */
+export interface Op {
+  id: string; me: string; at: number; taskId: string; title: string; method: "POST" | "PUT" | "DELETE"; path: string;
+  body?: unknown;
+  photo?: { uri: string; source: Source; device: string; signature: string };
+}
+export interface Problem { taskId: string; title: string; message: string }
+
+export const photoProof = (t: Pick<Task, "proof">) => t.proof === "photo" || t.proof === "before_after";
+export const time = (iso: string | null) => (iso ? Date.parse(iso) : Infinity);
+
+export function withChanges(state: State, ops: Op[]): State {
+  if (!ops.length) return state;
+  const view = structuredCopy(state);
+  for (const op of ops) apply(view, op);
+  view.open.sort((a, b) => time(a.due) - time(b.due));
+  view.given.sort((a, b) => time(a.due) - time(b.due));
+  return view;
+}
+const structuredCopy = <T>(v: T): T => JSON.parse(JSON.stringify(v)) as T;
+
+function apply(view: State, op: Op): void {
+  const [, id, action, sub, last] = op.path.split("/");
+  const put = (t: Task) => (t.ownerId === view.me ? view.open : view.given).push(t);
+  const placeOf = (placeId: string | null, was: Task | null) => (was?.place?.id === placeId ? was.place : (view.places.find((p) => p.id === placeId) ?? null));
+  if (!id) {
+    const { steps, timeZone: _, placeId, ...fields } = op.body as TaskBody;
+    const { lockNew, maxSnooze, strictness, cameraOnly } = view.settings;
+    put({
+      ...fields, firstDue: fields.due, latestDue: null, place: placeOf(placeId, null), creatorId: view.me, status: "open", opensAt: null, closedAt: null,
+      locked: lockNew, unlockAt: null, maxSnooze, strictness, cameraOnly, before: null, after: null, points: 0, run: 0,
+      steps: steps.map((s) => ({ ...s, done: false, photo: null })),
+    });
+    return;
+  }
+  const list = [view.open, view.given, view.closed].find((l) => l.some((t) => t.id === id));
+  const task = list?.find((t) => t.id === id);
+  if (!list || !task) return;
+  const leave = () => void list.splice(list.indexOf(task), 1);
+  const close = (status: "done" | "skipped") => {
+    leave();
+    view.closed.unshift({ ...task, status, closedAt: new Date(op.at).toISOString() });
+  };
+  const local = (): Photo => ({ id: op.id, source: op.photo!.source, verified: false, check: null, uri: op.photo!.uri });
+  if (op.method === "DELETE") return leave();
+  if (op.method === "PUT") {
+    const { steps, timeZone: _, placeId, ...fields } = op.body as TaskBody;
+    leave();
+    Object.assign(task, fields, { place: placeOf(placeId, task), steps: steps.map((s) => ({ done: false, photo: null, ...task.steps.find((was) => was.id === s.id), ...s })) });
+    put(task);
+    return;
+  }
+  const step = action === "steps" ? task.steps.find((s) => s.id === sub) : undefined;
+  if (action === "photos" && (sub === "before" || sub === "after")) task[sub] = local();
+  else if (step && last === "photo") step.photo = local();
+  else if (step) step.done = (op.body as { done: boolean }).done;
+  else if (action === "done" || action === "checkin") close("done");
+  else if (action === "skip") close("skipped");
+  else if (action === "snooze") task.due = (op.body as { until: string }).until;
+  else if (action === "handback") leave();
+  else if (action === "lock") Object.assign(task, { locked: true, unlockAt: null });
+  else if (action === "unlock") task.unlockAt ??= new Date(op.at + 24 * 3_600_000).toISOString();
+}
+
+/** The times a task can be put off to. Days keep the time of day it was due. */
+export function snoozes(task: Task, now = Date.now()): Date[] {
+  if (!task.due) return [];
+  const due = new Date(task.due), later = new Date(Math.max(now, due.getTime()));
+  const inHours = (n: number) => new Date(later.getTime() + n * 3_600_000);
+  const inDays = (n: number) => new Date(later.getFullYear(), later.getMonth(), later.getDate() + n, due.getHours(), due.getMinutes());
+  const own = task.maxSnooze === null || !task.firstDue ? Infinity : Date.parse(task.firstDue) + task.maxSnooze * 3_600_000;
+  const limit = Math.min(time(task.latestDue), own);
+  const times = [inHours(1), inHours(3), inDays(1), inDays(3), inDays(7)].filter((t) => t.getTime() <= limit);
+  if (limit < Infinity && limit > later.getTime() + 60_000 && !times.some((t) => t.getTime() === limit)) times.push(new Date(limit));
+  return times;
+}

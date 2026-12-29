@@ -1,0 +1,3 @@
+html, body, #map { height: 100%; margin: 0; }
+#pin { position: absolute; top: 50%; left: 50%; z-index: 1000; width: 30px; height: 40px; transform: translate(-50%, -100%); pointer-events: none; fill: #a84f05; stroke: #fff; stroke-width: 1.5; }
+#pin circle { fill: #fff; stroke: none; }

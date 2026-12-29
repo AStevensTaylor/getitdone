@@ -3,3 +3,6 @@ data/
 .env
 result
 result-*
+mobile/node_modules/
+mobile/android/
+mobile/.expo/

@@ -1,0 +1,146 @@
+import { useEffect, useMemo, useState } from "react";
+import { AppState, RefreshControl, ScrollView, View } from "react-native";
+import { SafeAreaView } from "react-native-safe-area-context";
+import { startBackgroundSync } from "./background";
+import { Camera } from "./Camera";
+import { Card, ClosedRow, type Actions } from "./Card";
+import { connect, dismissProblems, sendPhoto, sync, useData } from "./data";
+import { Editor } from "./Editor";
+import { photoProof, time, type Task } from "./model";
+import { Progress } from "./Progress";
+import { Settings } from "./Settings";
+import { Button, Field, Root, s, T, useTheme } from "./ui";
+import { startOfDay } from "./when";
+
+export const App = () => (
+  <Root>
+    <Main />
+  </Root>
+);
+
+function Main() {
+  const { state } = useData();
+  const [connecting, setConnecting] = useState(false);
+  return !state || connecting ? <Connect onDone={() => setConnecting(false)} /> : <Home onServer={() => setConnecting(true)} />;
+}
+
+function Connect({ onDone }: { onDone: () => void }) {
+  const c = useTheme();
+  const { server } = useData();
+  const [address, setAddress] = useState(server);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const go = async () => {
+    setBusy(true);
+    setError("");
+    try {
+      await connect(address);
+      onDone();
+    } catch (e) {
+      setError((e as Error).message);
+    }
+    setBusy(false);
+  };
+  return (
+    <SafeAreaView style={{ flex: 1, backgroundColor: c.bg, padding: 20 }}>
+      <T kind="title" style={{ marginTop: 40, marginBottom: 8 }}>GetItDone</T>
+      <T style={{ marginBottom: 20 }}>Turn on Tailscale, then enter the address you open the app at in a browser.</T>
+      <Field label="Address" value={address} onChangeText={setAddress} autoCapitalize="none" autoCorrect={false} keyboardType="url" placeholder="todo.example.ts.net" onSubmitEditing={() => void go()} />
+      <Button kind="primary" label="Connect" busy={busy} disabled={!address.trim()} onPress={() => void go()} />
+      {!!error && <T kind="error" style={{ marginTop: 12 }}>{error}</T>}
+    </SafeAreaView>
+  );
+}
+
+const beingChecked = (t: Task) => (photoProof(t) && [t.before, t.after].some((p) => p && !p.check && !p.uri)) || t.steps.some((x) => x.photo && !x.photo.check && !x.photo.uri);
+
+function Home({ onServer }: { onServer: () => void }) {
+  const c = useTheme();
+  const { view, state, waiting, offline, problems, error } = useData();
+  const [page, setPage] = useState<"settings" | "progress" | "add" | null>(null);
+  const [editing, setEditing] = useState<Task | null>(null);
+  const [copying, setCopying] = useState<Task | null>(null);
+  const [shot, setShot] = useState<{ task: Task; slot: string; title: string } | null>(null);
+  const [refreshing, setRefreshing] = useState(false);
+  const [photoError, setPhotoError] = useState("");
+  const [, tick] = useState(0);
+
+  const checking = [...state!.open, ...state!.given].some(beingChecked);
+  const pause = offline ? 20_000 : checking ? (state!.problem ? 30_000 : 3_000) : 60_000;
+  useEffect(() => {
+    void sync();
+    void startBackgroundSync().catch((e: unknown) => console.warn("Background sync:", e));
+    const sub = AppState.addEventListener("change", (now) => void (now === "active" && sync()));
+    return () => sub.remove();
+  }, []);
+  useEffect(() => {
+    const timer = setInterval(() => {
+      if (AppState.currentState === "active") void sync();
+      // Tasks become late without anything else changing
+      tick((n) => n + 1);
+    }, pause);
+    return () => clearInterval(timer);
+  }, [pause]);
+
+  const actions = useMemo<Actions>(() => ({ edit: setEditing, duplicate: setCopying, take: (task, slot, title) => setShot({ task, slot, title }) }), []);
+  const { open, given, closed } = view!;
+  const now = Date.now(), tonight = startOfDay(1);
+  const groups: Array<[string, Task[]]> = [
+    ["Overdue", open.filter((t) => time(t.due) < now)],
+    ["Today", open.filter((t) => time(t.due) >= now && time(t.due) < tonight)],
+    ["Any time", open.filter((t) => !t.due)],
+    ["Coming up", open.filter((t) => t.due && time(t.due) >= tonight && time(t.due) >= now)],
+    ["Given to others", given],
+  ];
+  return (
+    <SafeAreaView style={{ flex: 1, backgroundColor: c.bg }}>
+      <View style={[s.bar, { borderColor: c.line, paddingVertical: 8, paddingRight: 12 }]}>
+        <T kind="title" style={{ flex: 1 }}>GetItDone</T>
+        <Button kind="primary" label="Add task" onPress={() => setPage("add")} />
+      </View>
+      <ScrollView contentContainerStyle={{ padding: 16, paddingBottom: 40 }} refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => { setRefreshing(true); void sync().finally(() => setRefreshing(false)); }} />}>
+        {offline && (
+          <View style={[s.banner, { backgroundColor: c.wait }]}>
+            <T>{waiting ? `You're offline. ${waiting} ${waiting === 1 ? "change is" : "changes are"} saved on this phone and will be sent when you're back.` : "You're offline. You can carry on, and it will catch up when you're back."}</T>
+          </View>
+        )}
+        {!!(error || photoError) && <View style={[s.banner, { backgroundColor: c.wait }]}><T>{error || photoError}</T></View>}
+        {problems.length > 0 && (
+          <View style={[s.banner, { backgroundColor: c.wait }]}>
+            <T>These changes couldn't be saved:</T>
+            {problems.map((p) => <T key={p.taskId}>{`${p.title}: ${p.message}`}</T>)}
+            <View style={{ alignItems: "flex-start" }}><Button label="OK" onPress={dismissProblems} /></View>
+          </View>
+        )}
+        {!open.length && <T kind="soft" style={{ textAlign: "center", paddingVertical: 40, fontSize: 16 }}>Nothing to do. Add a task to get started.</T>}
+        {groups.map(([name, tasks]) => tasks.length > 0 && (
+          <View key={name}>
+            <T kind="heading">{name}</T>
+            {tasks.map((t) => <Card key={t.id} task={t} actions={actions} />)}
+          </View>
+        ))}
+        {closed.length > 0 && <T kind="heading">Finished</T>}
+        {closed.map((t) => <ClosedRow key={t.id} task={t} actions={actions} />)}
+        <View style={[s.row, { justifyContent: "center", marginTop: 24 }]}>
+          <Button kind="quiet" label="Progress" onPress={() => setPage("progress")} />
+          <Button kind="quiet" label="Settings" onPress={() => setPage("settings")} />
+        </View>
+      </ScrollView>
+      {page === "settings" && <Settings onClose={() => setPage(null)} onServer={onServer} />}
+      {page === "progress" && <Progress onClose={() => setPage(null)} />}
+      {(page === "add" || editing || copying) && <Editor task={editing} copy={copying} onClose={() => { setPage(null); setEditing(null); setCopying(null); }} />}
+      {shot && (
+        <Camera
+          title={shot.title}
+          cameraOnly={shot.task.cameraOnly}
+          onClose={() => setShot(null)}
+          onUse={(photo) => {
+            setShot(null);
+            setPhotoError("");
+            sendPhoto(shot.task, shot.slot, photo).catch((e: Error) => setPhotoError(`The photo couldn't be saved: ${e.message}`));
+          }}
+        />
+      )}
+    </SafeAreaView>
+  );
+}

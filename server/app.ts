@@ -1,7 +1,7 @@
 // The HTTP side: the API and the app's own files.
 
 import { randomBytes } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { createReadStream, readFileSync, statSync } from "node:fs";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { join } from "node:path";
 import { z } from "zod";
@@ -79,6 +79,9 @@ const FILES: Record<string, [path: string, type: string]> = {
   "/manifest.webmanifest": ["public/manifest.webmanifest", "application/manifest+json"],
   "/outbox.js": ["public/outbox.js", "text/javascript; charset=utf-8"],
   "/sw.js": ["public/sw.js", "text/javascript; charset=utf-8"],
+  "/map.html": ["public/map.html", "text/html; charset=utf-8"],
+  "/map.css": ["public/map.css", "text/css; charset=utf-8"],
+  "/map.js": ["public/map.js", "text/javascript; charset=utf-8"],
   "/leaflet.js": ["node_modules/leaflet/dist/leaflet.js", "text/javascript; charset=utf-8"],
   "/leaflet.css": ["node_modules/leaflet/dist/leaflet.css", "text/css; charset=utf-8"],
   "/icon.svg": ["assets/icon.svg", "image/svg+xml"],
@@ -145,11 +148,13 @@ export interface AppOptions {
   auth: AuthMode;
   /** SHA-256 of the certificate the Android app is signed with, in hex. Without it, no phone counts as verified. */
   appCert?: string | undefined;
+  /** Where the Android app's APK is, for people to install from the settings. It needn't be there. */
+  apk?: string | undefined;
 }
 const ANDROID_PACKAGE = "app.getitdone";
 const DeviceBody = z.object({ chain: z.array(z.base64().max(10_000)).max(10) });
 
-export function createApp({ store, checker, vision, notifier, push, maps, auth, appCert }: AppOptions): Server {
+export function createApp({ store, checker, vision, notifier, push, maps, auth, appCert, apk }: AppOptions): Server {
   /** What each person's phone was last asked to put in its proof, so that an old one can't be used again. */
   const challenges = new Map<string, { value: Buffer; until: number }>();
 
@@ -556,6 +561,14 @@ export function createApp({ store, checker, vision, notifier, push, maps, auth, 
         json(res, status, { error: status === 500 ? "Something went wrong on the server." : (e as Error).message });
       });
       return;
+    }
+    if (path === "/getitdone.apk" && apk && (req.method === "GET" || req.method === "HEAD")) {
+      const found = statSync(apk, { throwIfNoEntry: false });
+      if (found?.isFile()) {
+        res.writeHead(200, { "content-type": "application/vnd.android.package-archive", "content-length": found.size, "cache-control": "no-cache" });
+        if (req.method === "HEAD") return void res.end();
+        return void createReadStream(apk).on("error", () => res.destroy()).pipe(res);
+      }
     }
     const file = FILES[path];
     if (!file || req.method !== "GET") return void res.writeHead(404, { "content-type": "text/plain" }).end("Not found");

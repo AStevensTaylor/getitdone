@@ -7,6 +7,7 @@ A to-do list that checks your work. One small server holds your tasks and photos
 - **Say it in your own words**: "clean the kitchen properly every Sunday evening" becomes a task with a due time, repeats, steps and the right check. Add a photo of how it looks now, and the steps are about what's in it. You see it all before it's saved.
 - **One-off tasks**, with or without a due time. They stay on the list, overdue, until you deal with them.
 - **Repeating tasks**: every day, weekday, week, two weeks or month. Finishing, skipping or missing one adds the next.
+- **Duplicating**: start a new task from any other, finished ones included, and change what's different before saving.
 - **Photo checks**: a vision model on your own hardware decides whether your photo meets the standard you wrote.
 - **Before and after checks**: take a photo before you start, and the finished photo is compared with it.
 - **Being there**: a task can be finished by checking in at a place you've saved, such as the gym.
@@ -35,7 +36,7 @@ The app is reached through [Tailscale Serve](https://tailscale.com/kb/1312/serve
 1. Turn on MagicDNS and HTTPS certificates in the Tailscale admin console.
 2. Set `AUTH=tailscale` in `.env` and start the app.
 3. On the same machine, run `sudo tailscale serve --bg 4100`. Don't use Funnel, which opens it to the internet.
-4. Open the address it prints. On a phone, choose "Install app" or "Add to Home Screen" in the browser's menu, then "Turn on reminders" at the bottom of the app.
+4. Open the address it prints. On a phone, install it from Settings, then "Turn on reminders" at the bottom of the app.
 
 People need their own Tailscale login with access to this machine. They show up in the app after opening it once. If you used the app without sign-in before, the first person to open it this way takes over those tasks.
 
@@ -68,6 +69,34 @@ reverse_proxy 127.0.0.1:4100 {
 ```
 
 Use `tailscale_user`, not `tailscale_login`, which leaves out the domain and so can be the same for two people.
+
+## The Android app
+
+`mobile/` is a native app for Android 9 and later. It does the same as the web app, and adds:
+
+- **Reminders set on the phone**, which arrive on time without a push service.
+- **Photos signed by the phone's secure hardware.** The key can't be copied off the phone, and the server checks with Google's certificates that it was made there, by your build of the app. Those photos are labelled "verified phone".
+- **Fake locations are refused** when checking in.
+
+You build it yourself, so that it's signed with your own key. You need the Android SDK and JDK 17:
+
+```sh
+keytool -genkeypair -keystore ~/getitdone.p12 -storetype PKCS12 -alias getitdone -keyalg EC -groupname secp256r1 -validity 14000
+cd mobile
+npm install
+npx expo prebuild --platform android
+cd android
+./gradlew :app:assembleRelease -Pandroid.injected.signing.store.file=$HOME/getitdone.p12 -Pandroid.injected.signing.key.alias=getitdone \
+  -Pandroid.injected.signing.store.password=... -Pandroid.injected.signing.key.password=...
+```
+
+Keep the key and its password safe: without them, you can't update the app, only remove it and install it again.
+
+Copy `app/build/outputs/apk/release/app-release.apk` to `getitdone.apk` in the server's `DATA_DIR`, or point `ANDROID_APP` at it. On your phone, open the web app and choose "Download the Android app" under Settings. Open the installed app and enter your server's `https://` address. The phone has to be on your tailnet.
+
+For verified photos, give the server the SHA-256 fingerprint of your key's certificate, which `keytool -list -v` prints, as `ANDROID_APP_CERT`. Without it, everything else still works.
+
+Being given a task, or having one handed back, is only announced by the web app's reminders. If you use both on one phone, tasks that are due are announced twice.
 
 ## The vision model
 
@@ -121,7 +150,7 @@ On Android and desktop Chrome, changes can go out after you've closed the app. O
 
 Each photo is labelled "taken in the app", "screenshot" or "existing photo". Your device signs the label together with the photo, the time and the task, and the server refuses a photo that doesn't match its signature.
 
-That shows a photo wasn't swapped or relabelled on the way. It isn't proof against someone determined: the label is what the app on the device says, a camera can be pointed at a screen, and screenshots are recognised by their name and size, so a renamed or cropped one may be labelled "existing photo". The label doesn't affect the check.
+That shows a photo wasn't swapped or relabelled on the way. It isn't proof against someone determined: the label is what the app on the device says, a camera can be pointed at a screen, and screenshots are recognised by their name and size, so a renamed or cropped one may be labelled "existing photo". The Android app's verified photos go further: the label is made by the unchanged app on a phone whose system hasn't been tampered with. The label doesn't affect the check.
 
 ## Your data
 
@@ -139,4 +168,4 @@ npm test
 npm run check   # types
 ```
 
-`server/schedule.ts` works out due dates, `store.ts` keeps the data, `checker.ts` runs the photo queue, `vision.ts` talks to the model, `identity.ts` tells who is asking, `notify.ts` sends reminders and `app.ts` is the API. The client is plain JavaScript in `public/`, with no build step: `outbox.js` holds changes until the server has them, and `sw.js` makes it work offline.
+`server/schedule.ts` works out due dates, `store.ts` keeps the data, `checker.ts` runs the photo queue, `vision.ts` talks to the model, `identity.ts` tells who is asking, `notify.ts` sends reminders and `app.ts` is the API. The client is plain JavaScript in `public/`, with no build step. The Android app in `mobile/` is React Native with Expo, and its Kotlin module `device-key` signs the photos. In the web app, `outbox.js` holds changes until the server has them, and `sw.js` makes it work offline.
