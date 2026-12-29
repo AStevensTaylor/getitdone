@@ -4,12 +4,17 @@ import { DatabaseSync } from "node:sqlite";
 import { randomUUID } from "node:crypto";
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import type { CheckIn, Place } from "./place.ts";
 import type { Signature, Source } from "./signature.ts";
 import { graceMs, nextDue, type Repeat } from "./schedule.ts";
 import { Settings, type TaskRules } from "./settings.ts";
 
-export const PROOFS = ["none", "photo", "before_after"] as const;
+/** The proofs that need the model or nothing. */
+export const PHOTO_PROOFS = ["none", "photo", "before_after"] as const;
+/** "place": being there. */
+export const PROOFS = [...PHOTO_PROOFS, "place"] as const;
 export type Proof = (typeof PROOFS)[number];
+export const isPhotoProof = (p: Proof) => p === "photo" || p === "before_after";
 export type Status = "open" | "done" | "missed" | "skipped";
 /** "step": proof of one step, named by the photo's stepId. */
 export type PhotoKind = "before" | "after" | "step";
@@ -40,6 +45,8 @@ export interface TaskInput {
   standard: string;
   repeat: Repeat | null;
   timeZone: string;
+  /** Where to be, for a task proved that way. */
+  place?: Place | null | undefined;
   /** Who is to do it. Left out: the person adding it, or whoever has it now. */
   ownerId?: string | undefined;
   /** Left out: keep the ones the task has. */
@@ -65,8 +72,10 @@ export interface Step {
   fromPhoto: boolean;
 }
 
-export interface Task extends Omit<TaskInput, "id" | "timeZone" | "steps" | "ownerId">, TaskRules {
+export interface Task extends Omit<TaskInput, "id" | "timeZone" | "steps" | "ownerId" | "place">, TaskRules {
   id: string;
+  place: Place | null;
+  checkIn: CheckIn | null;
   /** When it was due before it was put off. */
   firstDue: string | null;
   /** Who does it. */
@@ -121,6 +130,9 @@ CREATE TABLE IF NOT EXISTS users (
 CREATE TABLE IF NOT EXISTS ops (
   id TEXT NOT NULL, userId TEXT NOT NULL, at TEXT NOT NULL, PRIMARY KEY (id, userId)
 ) STRICT;
+CREATE TABLE IF NOT EXISTS places (
+  id TEXT PRIMARY KEY, userId TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, name TEXT NOT NULL, lat REAL NOT NULL, lon REAL NOT NULL
+) STRICT;
 CREATE TABLE IF NOT EXISTS subscriptions (
   endpoint TEXT PRIMARY KEY, userId TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, p256dh TEXT NOT NULL, auth TEXT NOT NULL
 ) STRICT;
@@ -133,6 +145,7 @@ CREATE TABLE IF NOT EXISTS tasks (
   status TEXT NOT NULL DEFAULT 'open', createdAt TEXT NOT NULL, closedAt TEXT, steps TEXT NOT NULL DEFAULT '[]',
   ownerId TEXT, creatorId TEXT, reminded INTEGER NOT NULL DEFAULT 0,
   locked INTEGER NOT NULL DEFAULT 0, unlockAt TEXT,
+  place TEXT, checkIn TEXT,
   firstDue TEXT, maxSnooze INTEGER, strictness TEXT NOT NULL DEFAULT 'normal', cameraOnly INTEGER NOT NULL DEFAULT 0
 ) STRICT;
 CREATE INDEX IF NOT EXISTS tasks_status ON tasks(status, closedAt);
@@ -154,8 +167,8 @@ CREATE INDEX IF NOT EXISTS checks_photo ON checks(photoId);
 const SELECT_TASK = "SELECT t.*, s.repeat FROM tasks t LEFT JOIN series s ON s.id = t.seriesId";
 
 const asTask = (row: unknown): Task => {
-  const { reminded: _, ...r } = row as Omit<Task, "steps" | "locked" | "cameraOnly"> & { steps: string; reminded: number; locked: number; cameraOnly: number };
-  return { ...r, locked: r.locked === 1, cameraOnly: r.cameraOnly === 1, steps: JSON.parse(r.steps) as Step[] };
+  const { reminded: _, ...r } = row as Omit<Task, "steps" | "locked" | "cameraOnly" | "place" | "checkIn"> & { steps: string; place: string | null; checkIn: string | null; reminded: number; locked: number; cameraOnly: number };
+  return { ...r, locked: r.locked === 1, cameraOnly: r.cameraOnly === 1, place: r.place ? (JSON.parse(r.place) as Place) : null, checkIn: r.checkIn ? (JSON.parse(r.checkIn) as CheckIn) : null, steps: JSON.parse(r.steps) as Step[] };
 };
 const newStep = ({ id, title, needsPhoto }: StepInput, fromPhoto = false): Step => ({ id: id ?? randomUUID(), title, needsPhoto, done: false, fromPhoto });
 
@@ -198,6 +211,8 @@ export class Store {
     this.#addColumn("tasks", "maxSnooze", "INTEGER");
     this.#addColumn("tasks", "strictness", "TEXT NOT NULL DEFAULT 'normal'");
     this.#addColumn("tasks", "cameraOnly", "INTEGER NOT NULL DEFAULT 0");
+    this.#addColumn("tasks", "place", "TEXT");
+    this.#addColumn("tasks", "checkIn", "TEXT");
     this.#db.exec("UPDATE tasks SET firstDue = due WHERE firstDue IS NULL AND due IS NOT NULL");
     this.#now = now;
   }
@@ -261,6 +276,22 @@ export class Store {
   settings(userId: string): Settings {
     const row = this.#db.prepare("SELECT settings FROM users WHERE id = ?").get(userId) as { settings: string } | undefined;
     return Settings.parse(JSON.parse(row?.settings ?? "{}"));
+  }
+
+  places(userId: string): Place[] {
+    return this.#db.prepare("SELECT id, name, lat, lon FROM places WHERE userId = ? ORDER BY name").all(userId) as unknown as Place[];
+  }
+
+  addPlace(userId: string, p: Omit<Place, "id">): void {
+    this.#db.prepare("INSERT INTO places (id, userId, name, lat, lon) VALUES (?, ?, ?, ?, ?)").run(randomUUID(), userId, p.name, p.lat, p.lon);
+  }
+
+  removePlace(userId: string, id: string): void {
+    this.#db.prepare("DELETE FROM places WHERE id = ? AND userId = ?").run(id, userId);
+  }
+
+  setCheckIn(id: string, checkIn: CheckIn): void {
+    this.#db.prepare("UPDATE tasks SET checkIn = ? WHERE id = ?").run(JSON.stringify(checkIn), id);
   }
 
   saveSettings(userId: string, settings: Settings): void {
@@ -342,7 +373,7 @@ export class Store {
     return this.#tx(() => {
       const { lockNew, maxSnooze, strictness, cameraOnly } = this.settings(creatorId);
       const seriesId = input.repeat && input.due ? this.#addSeries(input.repeat, input.due, input.timeZone) : null;
-      return this.#insert({ ...input, id: input.id ?? randomUUID(), ownerId: input.ownerId ?? creatorId, creatorId, seriesId, opensAt: null, locked: lockNew, unlockAt: null, maxSnooze, strictness, cameraOnly, steps: editSteps([], input.steps ?? []) });
+      return this.#insert({ ...input, place: input.place ?? null, id: input.id ?? randomUUID(), ownerId: input.ownerId ?? creatorId, creatorId, seriesId, opensAt: null, locked: lockNew, unlockAt: null, maxSnooze, strictness, cameraOnly, steps: editSteps([], input.steps ?? []) });
     });
   }
 
@@ -352,11 +383,11 @@ export class Store {
     return id;
   }
 
-  #insert(t: Pick<Task, "id" | "title" | "notes" | "due" | "proof" | "standard" | "seriesId" | "opensAt" | "steps" | "ownerId" | "creatorId" | "locked" | "unlockAt" | keyof TaskRules>): Task {
+  #insert(t: Pick<Task, "id" | "title" | "notes" | "due" | "proof" | "standard" | "seriesId" | "opensAt" | "steps" | "ownerId" | "creatorId" | "locked" | "unlockAt" | "place" | keyof TaskRules>): Task {
     const { id } = t;
     this.#db
-      .prepare("INSERT INTO tasks (id, seriesId, title, notes, due, opensAt, proof, standard, createdAt, steps, ownerId, creatorId, locked, unlockAt, firstDue, maxSnooze, strictness, cameraOnly) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
-      .run(id, t.seriesId, t.title, t.notes, t.due, t.opensAt, t.proof, t.standard, this.#iso(), JSON.stringify(t.steps), t.ownerId, t.creatorId, t.locked ? 1 : 0, t.unlockAt, t.due, t.maxSnooze, t.strictness, t.cameraOnly ? 1 : 0);
+      .prepare("INSERT INTO tasks (id, seriesId, title, notes, due, opensAt, proof, standard, createdAt, steps, ownerId, creatorId, locked, unlockAt, firstDue, maxSnooze, strictness, cameraOnly, place) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
+      .run(id, t.seriesId, t.title, t.notes, t.due, t.opensAt, t.proof, t.standard, this.#iso(), JSON.stringify(t.steps), t.ownerId, t.creatorId, t.locked ? 1 : 0, t.unlockAt, t.due, t.maxSnooze, t.strictness, t.cameraOnly ? 1 : 0, t.place && JSON.stringify(t.place));
     return this.get(id)!;
   }
 
@@ -373,8 +404,8 @@ export class Store {
         opensAt = null;
       }
       this.#db
-        .prepare("UPDATE tasks SET seriesId = ?, title = ?, notes = ?, due = ?, opensAt = ?, proof = ?, standard = ?, steps = ?, ownerId = ?, reminded = reminded AND due IS ?, firstDue = coalesce(firstDue, ?) WHERE id = ?")
-        .run(seriesId, input.title, input.notes, input.due, opensAt, input.proof, input.standard, JSON.stringify(input.steps ? editSteps(task.steps, input.steps) : task.steps), input.ownerId ?? task.ownerId, input.due, input.due, id);
+        .prepare("UPDATE tasks SET seriesId = ?, title = ?, notes = ?, due = ?, opensAt = ?, proof = ?, standard = ?, steps = ?, ownerId = ?, reminded = reminded AND due IS ?, firstDue = coalesce(firstDue, ?), place = ? WHERE id = ?")
+        .run(seriesId, input.title, input.notes, input.due, opensAt, input.proof, input.standard, JSON.stringify(input.steps ? editSteps(task.steps, input.steps) : task.steps), input.ownerId ?? task.ownerId, input.due, input.due, input.place ? JSON.stringify(input.place) : null, id);
       return this.get(id);
     });
   }
@@ -532,7 +563,7 @@ export class Store {
         `SELECT p.* FROM photos p JOIN tasks t ON t.id = p.taskId
          WHERE t.status IN ('open', 'missed') AND CASE p.kind
              WHEN 'before' THEN t.proof = 'before_after'
-             WHEN 'after' THEN t.proof <> 'none'
+             WHEN 'after' THEN t.proof IN ('photo', 'before_after')
              ELSE EXISTS (SELECT 1 FROM json_each(t.steps) s WHERE s.value ->> 'id' = p.stepId AND s.value ->> 'needsPhoto' AND NOT s.value ->> 'done')
            END
            AND p.rowid = (SELECT MAX(q.rowid) FROM photos q WHERE q.taskId = p.taskId AND q.kind = p.kind AND q.stepId IS p.stepId)

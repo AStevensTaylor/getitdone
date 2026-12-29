@@ -34,7 +34,7 @@ async function api(method, path, body) {
       headers: { ...(method === "GET" ? {} : { "x-getitdone": "1" }), ...(body ? { "content-type": "application/json" } : {}) },
       body: body && JSON.stringify(body),
       // Only the model is slow
-      signal: AbortSignal.timeout(method === "POST" && path !== "push" ? 180_000 : Outbox.ANSWER_MS),
+      signal: AbortSignal.timeout(method === "POST" && (path === "plan" || path === "suggest" || path.endsWith("breakdown")) ? 180_000 : Outbox.ANSWER_MS),
     });
   } catch {
     throw Object.assign(new Error("This needs a connection to the server."), { offline: true });
@@ -138,6 +138,7 @@ function current() {
 }
 
 /** What a new task takes from the settings. */
+const placeOf = (view, task, id) => (task?.place?.id === id ? task.place : (view.places?.find((p) => p.id === id) ?? null));
 const rules = (s) => ({ locked: s?.lockNew ?? false, maxSnooze: s?.maxSnooze ?? null, strictness: s?.strictness ?? "normal", cameraOnly: s?.cameraOnly ?? false });
 
 function apply(view, op) {
@@ -146,7 +147,7 @@ function apply(view, op) {
   if (!id) {
     const { steps, timeZone: _, ...fields } = op.body;
     return place({
-      ...fields, ...rules(view.settings), firstDue: fields.due, latestDue: null, ownerId: fields.ownerId ?? view.me, creatorId: view.me, status: "open", opensAt: null, closedAt: null, unlockAt: null, before: null, after: null,
+      ...fields, ...rules(view.settings), firstDue: fields.due, latestDue: null, checkIn: null, place: placeOf(view, null, fields.placeId), ownerId: fields.ownerId ?? view.me, creatorId: view.me, status: "open", opensAt: null, closedAt: null, unlockAt: null, before: null, after: null,
       steps: steps.map((s) => ({ ...s, done: false, photo: null })),
     });
   }
@@ -162,14 +163,14 @@ function apply(view, op) {
   if (op.method === "PUT") {
     const { steps, timeZone: _, ...fields } = op.body;
     leave();
-    Object.assign(task, fields, { steps: steps.map((s) => task.steps.find((was) => was.id === s.id && Object.assign(was, s)) ?? { ...s, done: false, photo: null }) });
+    Object.assign(task, fields, { place: placeOf(view, task, fields.placeId), steps: steps.map((s) => task.steps.find((was) => was.id === s.id && Object.assign(was, s)) ?? { ...s, done: false, photo: null }) });
     return place(task);
   }
   const step = action === "steps" && task.steps.find((s) => s.id === sub);
   if (action === "photos") task[sub] = localPhoto(op);
   else if (step && last === "photo") step.photo = localPhoto(op);
   else if (step) step.done = op.body.done;
-  else if (action === "done") close("done");
+  else if (action === "done" || action === "checkin") close("done");
   else if (action === "skip") close("skipped");
   else if (action === "snooze") task.due = op.body.until;
   else if (action === "handback") leave();
@@ -199,8 +200,9 @@ const localValue = (d) => new Date(d.getTime() - d.getTimezoneOffset() * 60_000)
 
 // ---- Drawing ----
 
+const photoProof = (task) => task.proof === "photo" || task.proof === "before_after";
 /** Whether the server is working on one of its photos. */
-const waiting = (task) => (task.proof !== "none" && [task.before, task.after].some((p) => p && !p.check && !p.unsent)) || task.steps.some((s) => s.photo && !s.photo.check && !s.photo.unsent);
+const waiting = (task) => (photoProof(task) && [task.before, task.after].some((p) => p && !p.check && !p.unsent)) || task.steps.some((s) => s.photo && !s.photo.check && !s.photo.unsent);
 /** Steps that hold up finishing the task: they need a photo, and none is in or being checked. */
 const unproved = (task) => task.steps.filter((s) => s.needsPhoto && !s.done && (!s.photo || s.photo.check));
 
@@ -266,7 +268,7 @@ function photos(task) {
 /** What the photo check said, or that it's still to come. */
 function result(task) {
   const photo = task.after ?? task.before;
-  if (!photo || task.proof === "none") return null;
+  if (!photo || !photoProof(task)) return null;
   return verdict(task, photo, photo === task.before ? ["Before photo saved.", "That before photo won't work."] : undefined);
 }
 
@@ -319,6 +321,24 @@ function stepProof(task, step) {
 
 const tooEarly = (task) => task.opensAt && Date.parse(task.opensAt) > Date.now();
 
+/** Where this device is. */
+const position = () =>
+  new Promise((done, fail) => {
+    if (!navigator.geolocation) return fail(new Error("This browser can't tell where you are."));
+    navigator.geolocation.getCurrentPosition(
+      ({ coords }) => done({ lat: coords.latitude, lon: coords.longitude, accuracy: coords.accuracy }),
+      (e) => fail(new Error(e.code === 1 ? "Allow location for this app in your browser's settings, then try again." : "Your device can't tell where you are right now. Try again near a window or outside.")),
+      { enableHighAccuracy: true, timeout: 20_000, maximumAge: 0 },
+    );
+  });
+
+const checkIn = (task) =>
+  during(task, "Finding where you are…", async () => {
+    const body = await position();
+    // With a connection, the server answers straight away whether that's close enough. Without one, that comes later.
+    await change(task, "POST", `tasks/${task.id}/checkin`, body);
+  });
+
 async function breakDown(task) {
   const left = task.steps.filter((s) => !s.done).length;
   if (left && !confirm("Replace the steps you haven't ticked with new ones?")) return;
@@ -356,8 +376,9 @@ function card(task) {
     buttons.push(el("span", { className: "soft", textContent: sent ? "Started" : "Not started yet" }));
   } else if (busy.has(task.id)) buttons.push(el("span", { className: "soft", role: "status", textContent: busy.get(task.id) }));
   else if (early) buttons.push(el("span", { className: "soft", textContent: `Opens ${when(task.opensAt)}` }));
-  else if (task.proof === "none" && task.steps.some((s) => s.needsPhoto && !s.done)) buttons.push(el("span", { className: "soft", textContent: "Steps still need a photo" }));
+  else if (!photoProof(task) && task.steps.some((s) => s.needsPhoto && !s.done)) buttons.push(el("span", { className: "soft", textContent: "Steps still need a photo" }));
   else if (task.proof === "none") buttons.push(button("Done", () => change(task, "POST", `tasks/${task.id}/done`), "primary"));
+  else if (task.proof === "place") buttons.push(button("I'm here", () => checkIn(task), "primary"));
   else {
     const needsBefore = task.proof === "before_after" && !task.after && (!task.before || task.before.check?.verdict === "fail");
     if (needsBefore) buttons.push(button(task.before ? "Retake before photo" : "Take before photo", () => take(task, "photos/before"), "primary"));
@@ -385,7 +406,8 @@ function card(task) {
     el("h3", { textContent: task.title }),
     meta(task),
     task.notes && el("p", { textContent: task.notes }),
-    task.proof !== "none" && task.standard && el("p", { className: "soft", textContent: `Photo must show: ${task.standard}` }),
+    task.proof === "place" && el("p", { className: "soft", textContent: `Be at: ${task.place?.name}` }),
+    photoProof(task) && task.standard && el("p", { className: "soft", textContent: `Photo must show: ${task.standard}` }),
     photos(task),
     result(task),
     steps(task),
@@ -605,7 +627,18 @@ const showFields = (yes) => {
   $("#describe").hidden = yes;
   $("#fields").hidden = !yes;
 };
-const syncStandard = () => ($("#standard").hidden = field("proof").value === "none");
+const syncStandard = () => {
+  const proof = field("proof").value;
+  $("#standard").hidden = proof === "none" || proof === "place";
+  $("#where").hidden = proof !== "place";
+};
+/** The places to pick from, with the task's own even if it's no longer on the list. */
+function showPlaces(chosen) {
+  const places = [...(state.places ?? [])];
+  if (chosen && !places.some((p) => p.id === chosen.id)) places.push(chosen);
+  field("placeId").replaceChildren(new Option("Choose…", ""), ...places.map((p) => new Option(p.name, p.id)), new Option("Add a place…", "add"));
+  field("placeId").value = chosen?.id ?? "";
+}
 let editing = null;
 
 function edit(task) {
@@ -622,6 +655,7 @@ function edit(task) {
   field("ownerId").replaceChildren(new Option("Me", state.me), ...people.map((p) => new Option(p.name, p.id)));
   field("ownerId").value = task?.ownerId ?? state.me;
   $("#for").hidden = people.length === 0;
+  showPlaces(task?.place);
   syncStandard();
   $("#step-rows").replaceChildren(...(task?.steps ?? []).map(stepRow));
   $("#save").textContent = !task && state.settings?.lockNew ? "Save and lock" : "Save";
@@ -651,6 +685,7 @@ $("#plan").onclick = async () => {
       for (const name of ["title", "notes", "proof", "standard"]) field(name).value = plan[name];
       field("repeat").value = plan.repeat ?? "";
       field("due").value = plan.due ? localValue(new Date(plan.due)) : "";
+      showPlaces(state.places?.find((p) => p.id === plan.placeId));
       $("#step-rows").replaceChildren(...plan.steps.map(stepRow));
       syncStandard();
       showFields(true);
@@ -713,6 +748,7 @@ form.onsubmit = async (event) => {
   const untouched = editing?.due && dueField === localValue(new Date(editing.due));
   const title = field("title").value.trim();
   if (!title) return editorError("What needs doing?");
+  if (field("proof").value === "place" && !field("placeId").value) return editorError("Pick where to be.");
   const body = {
     id: editing?.id ?? crypto.randomUUID(),
     title,
@@ -722,6 +758,7 @@ form.onsubmit = async (event) => {
     repeat,
     proof: field("proof").value,
     standard: field("standard").value.trim(),
+    placeId: field("proof").value === "place" ? field("placeId").value : null,
     steps: [...$("#step-rows").children]
       .map((row) => editedStep(editing?.steps.find((s) => s.id === row.dataset.id), $(".title", row).value.trim(), $("[type=checkbox]", row).checked))
       .filter((s) => s.title),
@@ -764,6 +801,7 @@ $("#open-settings").onclick = () => {
     else setting(name).value = value ?? "";
   }
   $(".error", settingsForm).textContent = "";
+  showPlaceList();
   $("#settings").showModal();
 };
 $(".cancel", settingsForm).onclick = () => $("#settings").close();
@@ -784,6 +822,59 @@ settingsForm.onsubmit = async (event) => {
   } catch (e) {
     $(".error", settingsForm).textContent = e.message;
   }
+};
+
+// ---- Places ----
+
+function showPlaceList() {
+  $("#places").replaceChildren(...(state.places ?? []).map((p) => el("li", {}, el("span", { textContent: p.name }), el("button", {
+    type: "button",
+    className: "quiet",
+    textContent: "Remove",
+    onclick: () => changePlaces("DELETE", `places/${p.id}`).catch((e) => ($(".error", settingsForm).textContent = e.message)),
+  }))));
+}
+async function changePlaces(method, path, body) {
+  const next = await api(method, path, body);
+  await Outbox.set("state", next);
+  await load();
+  showPlaceList();
+  render();
+}
+const placeForm = $("#place form");
+/** What to do with a place once it's been added. */
+let placeAdded = null;
+function addPlace(then) {
+  placeAdded = then;
+  placeForm.reset();
+  $(".error", placeForm).textContent = "";
+  $("#place").showModal();
+}
+$("#add-place").onclick = () => addPlace(null);
+field("placeId").onchange = () => {
+  if (field("placeId").value !== "add") return;
+  field("placeId").value = "";
+  addPlace(showPlaces);
+};
+$(".cancel", placeForm).onclick = () => $("#place").close();
+placeForm.onsubmit = async (event) => {
+  event.preventDefault();
+  const error = $(".error", placeForm), save = $(".primary", placeForm);
+  const name = placeForm.elements.namedItem("name").value.trim(), written = placeForm.elements.namedItem("coordinates").value.trim();
+  const m = /^(-?\d+(?:\.\d+)?)[,\s]+(-?\d+(?:\.\d+)?)$/.exec(written);
+  if (written && !m) return (error.textContent = "Coordinates look like 51.5007, -0.1246.");
+  error.textContent = "";
+  save.disabled = true;
+  try {
+    const at = m ? { lat: Number(m[1]), lon: Number(m[2]), accuracy: 0 } : await position();
+    if (at.accuracy > 100) throw new Error("Your device only knows roughly where you are. Try again outside, or paste the coordinates.");
+    await changePlaces("POST", "places", { name, lat: at.lat, lon: at.lon });
+    placeAdded?.(state.places.find((p) => p.name === name));
+    $("#place").close();
+  } catch (e) {
+    error.textContent = e.message;
+  }
+  save.disabled = false;
 };
 
 // ---- Reminders ----

@@ -2,7 +2,7 @@
 // the app stays usable while the machine running it is off.
 
 import type { Notifier } from "./notify.ts";
-import type { Photo, Store, Task } from "./store.ts";
+import { isPhotoProof, type Photo, type Store, type Task } from "./store.ts";
 import { NoAnswer, VisionUnavailable, type Verdict, type Vision } from "./vision.ts";
 
 /** Missed ones too: a photo taken in time can arrive late, from a device that was offline. */
@@ -89,7 +89,7 @@ export class Checker {
   /** Finish a task once its finished photo and every step that needs one have passed, in whichever order. */
   settle(id: string): void {
     const task = this.#store.get(id);
-    if (!task || !isLive(task) || task.proof === "none") return;
+    if (!task || !isLive(task) || !isPhotoProof(task.proof)) return;
     const { after, steps } = this.#store.view(task);
     if (after?.check?.verdict !== "pass" || steps.some((s) => s.needsPhoto && !s.done)) return;
     // Done when the last photo was taken, however long it waited

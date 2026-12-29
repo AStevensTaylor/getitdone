@@ -3,8 +3,9 @@
 
 import { z } from "zod";
 import { firstDue, REPEATS, type Repeat } from "./schedule.ts";
+import type { Place } from "./place.ts";
 import type { Settings, Strictness } from "./settings.ts";
-import { PROOFS, type MediaType, type Proof, type StepInput } from "./store.ts";
+import { isPhotoProof, PHOTO_PROOFS, type MediaType, type Proof, type StepInput } from "./store.ts";
 
 export interface Image {
   mediaType: MediaType;
@@ -32,6 +33,8 @@ export interface Plan {
   proof: Proof;
   standard: string;
   steps: StepInput[];
+  /** The saved place that proves it, for proof "place". */
+  placeId: string | null;
 }
 export interface Vision {
   checkBefore(job: Job, before: Image): Promise<Verdict>;
@@ -40,7 +43,7 @@ export interface Vision {
   checkStep(job: Job, step: string, photo: Image, before: Image | null): Promise<Verdict>;
   suggest(job: Pick<Job, "title" | "notes">): Promise<{ proof: Proof; standard: string }>;
   /** Turn a description in everyday language into a task: when it's due, how to prove it, and its steps. */
-  plan(description: string, timeZone: string, taste: Taste, now?: number): Promise<Plan>;
+  plan(description: string, timeZone: string, taste: Taste, places?: Place[], now?: number): Promise<Plan>;
   /** Split the work still to do into steps, going by a photo of how it looks now if there is one. */
   breakDown(job: Job & { proof?: Proof }, now: Image | null, done: string[], taste: Taste): Promise<StepInput[]>;
 }
@@ -76,7 +79,7 @@ const StepDone = z.object({
 });
 
 const Suggestion = z.object({
-  proof: z.enum(PROOFS),
+  proof: z.enum(PHOTO_PROOFS),
   standard: z.string().describe("What the photo must show, in one sentence. Empty if proof is none"),
 });
 
@@ -99,7 +102,8 @@ const Planned = z.object({
   repeat: z.enum(["no", ...REPEATS]).describe("no, unless they said it repeats"),
   due_date: z.string().describe("YYYY-MM-DD, taken from the calendar. For a repeating task, the first time. Empty if they gave no day or time"),
   due_time: z.string().describe("HH:MM on a 24-hour clock. Empty if they gave none"),
-  proof: z.enum(PROOFS),
+  place: z.string().describe("If being there is the proof: the name of one of their saved places, exactly as listed. Otherwise empty"),
+  proof: z.enum(PHOTO_PROOFS).describe("none, if being at a saved place is the proof"),
   standard: z.string().describe("What the finished photo must show, in one sentence. Empty if proof is none"),
   steps: z.array(z.object({ title: z.string().describe("A short instruction"), needs_photo: z.boolean() })).describe("The steps in the order to do them. Empty for a job that is a single action"),
 });
@@ -119,6 +123,8 @@ Use only what they said. Never make up a day, a time or a repeat. Work out days 
 Don't repeat the day, time or repeat in the notes, as they have their own fields.
 
 Choose the proof: ${PROOF_RULES} If they say how they want to prove it, do that.
+
+They may have saved places. When the job is going to one of those, or can only be done there (a workout at the gym, a shift at the office), being there is the proof: name that place, and choose "none" for the photo. Leave the place empty when the result should be shown by a photo instead, such as cleaning at home, and whenever no saved place fits.
 
 Give steps only when they'd help someone start. A quick errand, a call, or a job of one or two obvious actions gets none. ${STEP_RULES} The finished photo is one of these photos too: no step should ask for the same picture again.
 
@@ -285,7 +291,7 @@ export class LocalVision implements Vision {
     );
   }
 
-  async plan(description: string, timeZone: string, taste: Taste, now = Date.now()): Promise<Plan> {
+  async plan(description: string, timeZone: string, taste: Taste, places: Place[] = [], now = Date.now()): Promise<Plan> {
     const today = Temporal.Instant.fromEpochMilliseconds(now).toZonedDateTimeISO(timeZone);
     // Counting weekdays is where small models slip, so they get to look them up
     const calendar = Array.from({ length: 15 }, (_, n) => {
@@ -294,25 +300,27 @@ export class LocalVision implements Vision {
     });
     const r = await this.#ask(
       Planned,
-      [text(`<calendar>\n${calendar.join("\n")}\n</calendar>\n<time_now>${today.toPlainTime().toString({ smallestUnit: "minute" })}</time_now>\n<description>${description}</description>\n\nSet up this task.`)],
+      [text(`<calendar>\n${calendar.join("\n")}\n</calendar>\n<time_now>${today.toPlainTime().toString({ smallestUnit: "minute" })}</time_now>\n<saved_places>${places.map((p) => p.name).join(", ") || "none"}</saved_places>\n<description>${description}</description>\n\nSet up this task.`)],
       { system: PLAN_SYSTEM + wishes(taste), timeoutMs: 120_000 },
     );
     const title = r.title.trim().slice(0, 120);
     if (!title) throw new NoAnswer("The model couldn't work that out. Try putting it another way.");
+    const place = places.find((p) => p.name.toLowerCase() === r.place.trim().toLowerCase());
     const repeat = r.repeat === "no" ? null : r.repeat;
     return {
       title,
       notes: r.notes.trim().slice(0, 1000),
       due: firstDue(r.due_date, r.due_time, timeZone, repeat, now),
       repeat,
-      proof: r.proof,
-      standard: r.proof === "none" ? "" : r.standard.trim().slice(0, 500),
+      proof: place ? "place" : r.proof,
+      placeId: place?.id ?? null,
+      standard: place || r.proof === "none" ? "" : r.standard.trim().slice(0, 500),
       steps: taste.detail === "none" ? [] : asSteps(r.steps),
     };
   }
 
   async breakDown(job: Job & { proof?: Proof }, now: Image | null, done: string[], taste: Taste): Promise<StepInput[]> {
-    const photoAtEnd = job.proof !== undefined && job.proof !== "none";
+    const photoAtEnd = job.proof !== undefined && isPhotoProof(job.proof);
     const r = await this.#ask(
       Steps,
       [

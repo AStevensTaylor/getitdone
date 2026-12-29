@@ -60,7 +60,7 @@ export class FakeVision implements Vision {
     return this.answer();
   }
   async plan(description: string) {
-    return { title: description, notes: "", due: null, repeat: null, proof: "photo" as const, standard: "It's done", steps: [{ title: "Start", needsPhoto: true }] };
+    return { title: description, notes: "", due: null, repeat: null, proof: "photo" as const, standard: "It's done", steps: [{ title: "Start", needsPhoto: true }], placeId: null };
   }
   async suggest() {
     return { proof: "before_after" as const, standard: "The sink is empty" };

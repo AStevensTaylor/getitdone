@@ -434,3 +434,36 @@ test("new tasks can be locked from the start, and take photos from the app's cam
   assert.equal((await call("POST", `/api/${path}`, JPEG, await sign(path, "existing", JPEG))).status, 409);
   assert.equal((await call("POST", `/api/${path}`, JPEG, await sign(path, "camera", JPEG))).status, 200);
 });
+
+// ---- Being somewhere ----
+
+test("checking in finishes a task only when it's close enough, and keeps no coordinates", async (t) => {
+  const { call } = await app(t);
+  const gym = { name: "Gym", lat: 51.5, lon: -0.12 };
+  const { places } = (await call("POST", "/api/places", gym)).data;
+  assert.equal((await call("POST", "/api/places", { ...gym, name: "gym" })).status, 409);
+  assert.equal((await call("POST", "/api/tasks", { ...input(), proof: "place" })).status, 400);
+  const { id } = (await call("POST", "/api/tasks", { ...input(), proof: "place", placeId: places[0].id })).data.open[0];
+  // Removing or moving the place doesn't change what the task asks for
+  await call("DELETE", `/api/places/${places[0].id}`);
+  assert.equal((await call("PUT", `/api/tasks/${id}`, { ...input({ title: "Workout" }), proof: "place", placeId: places[0].id })).status, 200);
+  const checkIn = (lat: number, accuracy: number) => call("POST", `/api/tasks/${id}/checkin`, { lat, lon: -0.12, accuracy });
+  assert.equal((await call("POST", `/api/tasks/${id}/done`)).status, 409);
+  assert.match((await checkIn(51.52, 10)).data.error, /2\.2 km from Gym/);
+  assert.equal((await checkIn(51.52, 900)).status, 409);
+  assert.equal((await checkIn(51.5, 5000)).status, 409);
+  const { data } = await checkIn(51.501, 20);
+  assert.equal(data.closed[0].status, "done");
+  assert.deepEqual([data.closed[0].checkIn.metres, "lat" in data.closed[0].checkIn], [111, false]);
+});
+
+test("whoever is given a task doesn't learn where the giver's place is", async (t) => {
+  const a = await app(t, "tailscale");
+  const alice = as(a, "alice@example.com"), bob = as(a, "bob@example.com");
+  const bobId = (await bob("GET", "/api/tasks")).data.me;
+  const { places } = (await alice("POST", "/api/places", { name: "Home", lat: 1, lon: 2 })).data;
+  await alice("POST", "/api/tasks", { ...input({ ownerId: bobId }), proof: "place", placeId: places[0].id });
+  const { data } = await bob("GET", "/api/tasks");
+  assert.deepEqual(data.open[0].place, { id: places[0].id, name: "Home" });
+  assert.deepEqual(data.places, []);
+});

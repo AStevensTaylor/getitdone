@@ -8,9 +8,10 @@ import type { Checker } from "./checker.ts";
 import { identify, type AuthMode } from "./identity.ts";
 import { isPushEndpoint, type Notifier, type Push } from "./notify.ts";
 import { isSigned, SOURCES, type Signature, type Source } from "./signature.ts";
+import { CheckInBody, metresBetween, notThere, PlaceBody, type Place } from "./place.ts";
 import { isTimeZone, REPEATS } from "./schedule.ts";
 import { Settings } from "./settings.ts";
-import { PROOFS, type MediaType, type PhotoKind, type Store, type Task, type TaskInput, type TaskView, type User } from "./store.ts";
+import { isPhotoProof, PROOFS, type MediaType, type PhotoKind, type Store, type Task, type TaskInput, type TaskView, type User } from "./store.ts";
 import { NoAnswer, VisionUnavailable, type Vision } from "./vision.ts";
 
 const MB = 1024 * 1024;
@@ -39,11 +40,14 @@ const TaskBody = z
     repeat: z.enum(REPEATS).nullable().default(null),
     timeZone: z.string().refine(isTimeZone, "Unknown time zone"),
     ownerId: z.string().optional(),
+    /** One of the person's saved places, or the one the task has. */
+    placeId: z.string().nullable().default(null),
     steps: z
       .array(z.object({ id: z.uuid().optional(), title: z.string().trim().min(1).max(200), needsPhoto: z.boolean().default(false), fromPhoto: z.boolean().default(false) }))
       .max(50, "That's too many steps.")
       .optional(),
   })
+  .refine((t) => t.proof !== "place" || t.placeId, "Pick where to be.")
   .refine((t) => !t.repeat || t.due, "A repeating task needs a due time");
 const SuggestBody = z.object({ title: z.string().trim().min(1, "What needs doing?").max(120), notes: z.string().trim().max(1000).default("") });
 const PlanBody = z.object({ description: z.string().trim().min(1, "What needs doing?").max(2000), timeZone: z.string().refine(isTimeZone, "Unknown time zone") });
@@ -133,8 +137,9 @@ export function createApp({ store, checker, vision, notifier, push, auth }: AppO
 
   const list = (me: User) => {
     const people = store.users().map(({ id, name }) => ({ id, name }));
-    const withLimit = (t: TaskView) => ({ ...t, latestDue: store.latestDue(t) });
-    return { me: me.id, people, settings: store.settings(me.id), open: store.open(me.id).map(withLimit), given: store.given(me.id).map(withLimit), closed: store.closed(me.id, 50), problem: checker.problem };
+    // Whoever gets a task learns the name of the place, but not where someone else's home is
+    const withLimit = (t: TaskView) => ({ ...t, latestDue: store.latestDue(t), place: t.place && (t.creatorId === me.id ? t.place : { id: t.place.id, name: t.place.name }) });
+    return { me: me.id, people, settings: store.settings(me.id), places: store.places(me.id), open: store.open(me.id).map(withLimit), given: store.given(me.id).map(withLimit), closed: store.closed(me.id, 50).map(withLimit), problem: checker.problem };
   };
 
   /** A task this person has a part in. To anyone else it doesn't exist. */
@@ -183,6 +188,14 @@ export function createApp({ store, checker, vision, notifier, push, auth }: AppO
     }
   };
 
+  /** The place a request means. A task keeps the one it has, even if that was removed from the list since. */
+  const findPlace = (me: User, { proof, placeId }: { proof: string; placeId: string | null }, task?: Task): Place | null => {
+    if (proof !== "place") return null;
+    const place = task?.place?.id === placeId ? task.place : store.places(me.id).find((p) => p.id === placeId);
+    if (!place) throw new HttpError(409, "That place is gone. Pick another.");
+    return place;
+  };
+
   const checkPerson = (id: string | undefined) => {
     if (id !== undefined && !store.user(id)) throw new HttpError(400, "That person hasn't used the app yet.");
   };
@@ -202,7 +215,7 @@ export function createApp({ store, checker, vision, notifier, push, auth }: AppO
         if (step.photo && !step.photo.check) throw new HttpError(409, "That step's photo is still being checked.");
         return;
       }
-      if (task.proof === "none") throw new HttpError(409, "This task doesn't need a photo.");
+      if (!isPhotoProof(task.proof)) throw new HttpError(409, "This task doesn't need a photo.");
       if (kind === "before") {
         if (task.proof !== "before_after") throw new HttpError(409, "This task doesn't need a before photo.");
         if (after) throw new HttpError(409, "You've already sent a finished photo.");
@@ -250,7 +263,7 @@ export function createApp({ store, checker, vision, notifier, push, auth }: AppO
     if (fixed && task.steps.some((s) => !s.done)) throw new HttpError(409, "These steps can't be replaced. Finish them first.");
     const { before, after } = store.view(task);
     // The newest photo that shows work to do: a finished photo that failed, or else a usable before photo
-    const shown = task.proof === "none" ? null : after?.check?.verdict === "fail" ? after : task.proof === "before_after" && before?.check?.verdict !== "fail" ? before : null;
+    const shown = !isPhotoProof(task.proof) ? null : after?.check?.verdict === "fail" ? after : task.proof === "before_after" && before?.check?.verdict !== "fail" ? before : null;
     const photo = shown && store.photo(shown.id);
     let steps = await vision.breakDown(task, photo, task.steps.filter((s) => s.done).map((s) => s.title), store.settings(me.id));
     // They can't edit the task, so a photo step that doesn't work out would leave them stuck
@@ -296,7 +309,7 @@ export function createApp({ store, checker, vision, notifier, push, auth }: AppO
         checkPerson(input.ownerId);
         commit(() => {
           if (input.id && store.get(input.id)) throw new HttpError(409, "That task has been added already.");
-          void notifier.given(store.add(input, me.id));
+          void notifier.given(store.add({ ...input, place: findPlace(me, input) }, me.id));
         });
         break;
       }
@@ -310,7 +323,7 @@ export function createApp({ store, checker, vision, notifier, push, auth }: AppO
           const moved = input.ownerId !== undefined && input.ownerId !== before.ownerId;
           // Photos stay between the two people they were taken for
           if (moved && store.hasPhotos(before.id)) throw new HttpError(409, "This task has photos already, so it can't move to someone else.");
-          const change = forRun(input, anyTask(me, id!), before);
+          const change = forRun({ ...input, place: findPlace(me, input, before) }, anyTask(me, id!), before);
           checkDue(before, change.due);
           const task = store.edit(before.id, change);
           if (!task) throw new HttpError(409, "That task is already closed.");
@@ -377,12 +390,36 @@ export function createApp({ store, checker, vision, notifier, push, auth }: AppO
       case "POST tasks/:id/done": {
         commit(() => {
           const task = startedTask(me, id!, at);
-          if (task.proof !== "none") throw new HttpError(409, "This one needs a photo.");
+          if (task.proof !== "none") throw new HttpError(409, task.proof === "place" ? "Check in there to finish this one." : "This one needs a photo.");
           if (task.steps.some((s) => s.needsPhoto && !s.done)) throw new HttpError(409, "Some steps still need a photo.");
           if (store.finish(id!, "done", at)) void notifier.done(task);
         });
         break;
       }
+      case "POST tasks/:id/checkin": {
+        const position = await readJson(req, CheckInBody);
+        commit(() => {
+          const task = startedTask(me, id!, at);
+          if (task.proof !== "place" || !task.place) throw new HttpError(409, "This task isn't about being somewhere.");
+          if (task.steps.some((s) => s.needsPhoto && !s.done)) throw new HttpError(409, "Some steps still need a photo.");
+          const problem = notThere(task.place, position);
+          if (problem) throw new HttpError(409, problem);
+          store.setCheckIn(id!, { metres: Math.round(metresBetween(task.place, position)), accuracy: Math.round(position.accuracy), at: new Date(at).toISOString() });
+          if (store.finish(id!, "done", at)) void notifier.done(task);
+        });
+        break;
+      }
+      case "POST places": {
+        const place = await readJson(req, PlaceBody);
+        commit(() => {
+          if (store.places(me.id).some((p) => p.name.toLowerCase() === place.name.toLowerCase())) throw new HttpError(409, `You already have a place called ${place.name}.`);
+          store.addPlace(me.id, place);
+        });
+        break;
+      }
+      case "DELETE places/:id":
+        commit(() => store.removePlace(me.id, id!));
+        break;
       case "POST tasks/:id/skip": {
         commit(() => {
           const task = anyTask(me, id!);
@@ -425,7 +462,7 @@ export function createApp({ store, checker, vision, notifier, push, auth }: AppO
         return json(res, 200, await vision.suggest(await readJson(req, SuggestBody)));
       case "POST plan": {
         const { description, timeZone } = await readJson(req, PlanBody);
-        return json(res, 200, await vision.plan(description, timeZone, store.settings(me.id)));
+        return json(res, 200, await vision.plan(description, timeZone, store.settings(me.id), store.places(me.id)));
       }
       case "GET push":
         return json(res, 200, { publicKey: push.publicKey });

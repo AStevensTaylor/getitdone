@@ -44,7 +44,7 @@
       <p class="error" role="alert"></p>
       <div class="actions">
         <button type="button" class="cancel">Cancel</button>
-        <button type="button" id="by-hand">Fill it in myself</button>
+        <button type="button" id="by-hand">By hand</button>
         <button type="button" id="plan" class="primary">Plan it</button>
       </div>
     </div>
@@ -70,7 +70,9 @@
       <label class="choice"><input type="radio" name="proof" value="none" checked> <span>I tick it off</span></label>
       <label class="choice"><input type="radio" name="proof" value="photo"> <span>A photo when it's done</span></label>
       <label class="choice"><input type="radio" name="proof" value="before_after"> <span>Before and after photos</span></label>
+      <label class="choice"><input type="radio" name="proof" value="place"> <span>Being there</span></label>
     </fieldset>
+    <label id="where">Where? <select name="placeId"></select></label>
     <label id="standard">What must the photo show?
       <textarea name="standard" maxlength="500" rows="2" placeholder="The sink is empty and the counters are clear and wiped"></textarea>
     </label>
@@ -89,6 +91,20 @@
   </form>
 </dialog>
 
+<dialog id="place" aria-labelledby="place-title">
+  <form method="dialog">
+    <h2 id="place-title">Add a place</h2>
+    <label>Name <input name="name" maxlength="60" required autocomplete="off" placeholder="Gym"></label>
+    <label>Coordinates <input name="coordinates" autocomplete="off" placeholder="51.5007, -0.1246"></label>
+    <p class="soft">Leave the coordinates empty to use where you are now, or paste them from a maps app.</p>
+    <p class="error" role="alert"></p>
+    <div class="actions">
+      <button type="button" class="cancel">Cancel</button>
+      <button class="primary">Add</button>
+    </div>
+  </form>
+</dialog>
+
 <dialog id="snooze" aria-labelledby="snooze-title">
   <h2 id="snooze-title">Put it off until</h2>
   <div class="choices"></div>
@@ -99,7 +115,7 @@
   <form method="dialog">
     <h2 id="settings-title">Settings</h2>
     <fieldset>
-      <legend>New tasks. Tasks you've already added keep the rules they were added with, so changing these isn't a way out.</legend>
+      <legend><b>New tasks</b><br>Tasks you've already added keep the rules they were added with, so changing these isn't a way out.</legend>
       <label class="choice"><input type="checkbox" name="lockNew"> <span>Lock every task when I add it</span></label>
       <label>Tasks can be put off
         <select name="maxSnooze">
@@ -122,7 +138,7 @@
       <label class="choice"><input type="checkbox" name="cameraOnly"> <span>Only accept photos taken in the app</span></label>
     </fieldset>
     <fieldset>
-      <legend>Planning</legend>
+      <legend><b>Planning</b></legend>
       <label>Break tasks down
         <select name="detail">
           <option value="none">Never, unless I ask</option>
@@ -138,6 +154,11 @@
           <option value="more">Whenever possible</option>
         </select>
       </label>
+    </fieldset>
+    <fieldset>
+      <legend>Places</legend>
+      <ul id="places"></ul>
+      <button type="button" id="add-place">Add a place</button>
     </fieldset>
     <label>Remind me
       <select name="remindBefore">

@@ -58,9 +58,9 @@ test("server errors mean unavailable, not a verdict", async (t) => {
 });
 
 test("a description becomes a whole task, with the model's day and time in the person's zone", async (t) => {
-  const answer = { title: "Deep clean the kitchen", notes: "", repeat: "weekly", due_date: "2026-07-05", due_time: "19:00", proof: "before_after", standard: "The oven is clean", steps: [{ title: "Soak the racks", needs_photo: true }, { title: " ", needs_photo: false }] };
+  const answer = { title: "Deep clean the kitchen", notes: "", repeat: "weekly", due_date: "2026-07-05", due_time: "19:00", place: "", proof: "before_after", standard: "The oven is clean", steps: [{ title: "Soak the racks", needs_photo: true }, { title: " ", needs_photo: false }] };
   const { requests, vision } = await model(t, [JSON.stringify(answer)]);
-  const plan = await vision.plan("clean the kitchen on sundays at 7", "Europe/London", { detail: "normal", photos: "normal" }, Date.parse("2026-07-01T10:00:00Z"));
-  assert.deepEqual(plan, { title: "Deep clean the kitchen", notes: "", repeat: "weekly", due: "2026-07-05T18:00:00.000Z", proof: "before_after", standard: "The oven is clean", steps: [{ title: "Soak the racks", needsPhoto: true }] });
+  const plan = await vision.plan("clean the kitchen on sundays at 7", "Europe/London", { detail: "normal", photos: "normal" }, [], Date.parse("2026-07-01T10:00:00Z"));
+  assert.deepEqual(plan, { title: "Deep clean the kitchen", notes: "", repeat: "weekly", due: "2026-07-05T18:00:00.000Z", proof: "before_after", standard: "The oven is clean", steps: [{ title: "Soak the racks", needsPhoto: true }], placeId: null });
   assert.match(requests[0].body.messages[1].content[0].text, /Wednesday 2026-07-01 \(today\)[^]*Sunday 2026-07-05[^]*<time_now>11:00</);
 });
