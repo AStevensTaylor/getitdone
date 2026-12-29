@@ -50,7 +50,14 @@ const TaskBody = z
   .refine((t) => t.proof !== "place" || t.placeId, "Pick where to be.")
   .refine((t) => !t.repeat || t.due, "A repeating task needs a due time");
 const SuggestBody = z.object({ title: z.string().trim().min(1, "What needs doing?").max(120), notes: z.string().trim().max(1000).default("") });
-const PlanBody = z.object({ description: z.string().trim().min(1, "What needs doing?").max(2000), timeZone: z.string().refine(isTimeZone, "Unknown time zone") });
+const PlanBody = z
+  .object({
+    description: z.string().trim().max(2000),
+    timeZone: z.string().refine(isTimeZone, "Unknown time zone"),
+    /** How it looks now, in base64. Only used for planning: the device sends it again as the task's before photo. */
+    photo: z.base64().nullable().default(null),
+  })
+  .refine((p) => p.description || p.photo, "What needs doing?");
 const SnoozeBody = z.object({ until: z.iso.datetime({ offset: true }).transform((d) => new Date(d).toISOString()) });
 const TickBody = z.object({ done: z.boolean() });
 const SubscribeBody = z.object({
@@ -83,10 +90,10 @@ async function readBody(req: IncomingMessage, limit: number): Promise<Buffer> {
   return Buffer.concat(chunks);
 }
 
-async function readJson<T extends z.ZodType>(req: IncomingMessage, schema: T): Promise<z.infer<T>> {
+async function readJson<T extends z.ZodType>(req: IncomingMessage, schema: T, limit = 64 * 1024): Promise<z.infer<T>> {
   let data: unknown;
   try {
-    data = JSON.parse((await readBody(req, 64 * 1024)).toString("utf8"));
+    data = JSON.parse((await readBody(req, limit)).toString("utf8"));
   } catch (e) {
     if (e instanceof HttpError) throw e;
     throw new HttpError(400, "That isn't valid JSON.");
@@ -461,8 +468,11 @@ export function createApp({ store, checker, vision, notifier, push, auth }: AppO
       case "POST suggest":
         return json(res, 200, await vision.suggest(await readJson(req, SuggestBody)));
       case "POST plan": {
-        const { description, timeZone } = await readJson(req, PlanBody);
-        return json(res, 200, await vision.plan(description, timeZone, store.settings(me.id), store.places(me.id)));
+        const { description, timeZone, photo } = await readJson(req, PlanBody, (MAX_PHOTO * 4) / 3 + 64 * 1024);
+        const bytes = photo === null ? null : Buffer.from(photo, "base64");
+        const mediaType = bytes && sniff(bytes);
+        if (bytes && !mediaType) throw new HttpError(415, "That isn't a JPEG, PNG or WebP photo.");
+        return json(res, 200, await vision.plan(description || "Do what the photo shows needs doing", timeZone, store.settings(me.id), store.places(me.id), bytes && mediaType ? { bytes, mediaType } : null));
       }
       case "GET push":
         return json(res, 200, { publicKey: push.publicKey });

@@ -72,6 +72,8 @@ dialog h2 { margin: 0 0 12px; font-size: 1.15rem; }
 #settings legend b { color: var(--ink); font-size: 1rem; }
 #places { margin: 0; padding: 0; list-style: none; }
 #places li { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+#plan-photo { display: flex; align-items: center; gap: 10px; }
+#plan-photo img { width: 96px; height: 72px; object-fit: cover; border-radius: 8px; }
 #snooze .choices { display: grid; gap: 8px; margin-bottom: 12px; }
 #camera video, #still { display: block; width: 100%; max-height: calc(100dvh - 160px); object-fit: contain; border-radius: 10px; background: #000; }
 #camera .actions { flex-wrap: wrap; margin-top: 12px; }

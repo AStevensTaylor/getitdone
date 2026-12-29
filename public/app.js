@@ -555,7 +555,22 @@ function cameraButtons() {
 }
 
 function take(task, path) {
-  shot = { task, path: `tasks/${task.id}/${path}`, blob: null, source: null, at: 0 };
+  openCamera(task, (photo) => sendPhoto(task, path, photo));
+}
+
+/** Queue a photo for a task, signed for the place it goes. */
+async function sendPhoto(task, path, { blob, source, at }) {
+  const full = `tasks/${task.id}/${path}`;
+  try {
+    await change(task, "POST", full, blob, { at, headers: await sign(blob, source, at, full) });
+  } catch (e) {
+    errors.set(task.id, e.message);
+    render();
+  }
+}
+
+function openCamera(task, use) {
+  shot = { task, use, blob: null, source: null, at: 0 };
   camera.showModal();
   cameraButtons();
   void startCamera();
@@ -598,15 +613,10 @@ $("#file").onchange = async () => {
     $("#camera-error").textContent = "This browser can't open that photo. Try a JPEG or PNG.";
   }
 };
-$("#use").onclick = async () => {
-  const { task, path, blob, source, at } = shot;
+$("#use").onclick = () => {
+  const { use, blob, source, at } = shot;
   camera.close();
-  try {
-    await change(task, "POST", path, blob, { at, headers: await sign(blob, source, at, path) });
-  } catch (e) {
-    errors.set(task.id, e.message);
-    render();
-  }
+  void use({ blob, source, at });
 };
 $("#camera-close").onclick = () => camera.close();
 camera.onclose = () => {
@@ -655,6 +665,7 @@ function edit(task) {
   field("ownerId").replaceChildren(new Option("Me", state.me), ...people.map((p) => new Option(p.name, p.id)));
   field("ownerId").value = task?.ownerId ?? state.me;
   $("#for").hidden = people.length === 0;
+  setPlanPhoto(null);
   showPlaces(task?.place);
   syncStandard();
   $("#step-rows").replaceChildren(...(task?.steps ?? []).map(stepRow));
@@ -670,16 +681,32 @@ $("#by-hand").onclick = () => {
   showFields(true);
   field("title").focus();
 };
+/** The photo to plan from, which becomes the task's before photo. */
+let planPhoto = null;
+function setPlanPhoto(photo) {
+  URL.revokeObjectURL($("#plan-photo img").src);
+  planPhoto = photo;
+  $("#plan-photo").hidden = !photo;
+  $("#add-photo").hidden = Boolean(photo);
+  if (photo) $("#plan-photo img").src = URL.createObjectURL(photo.blob);
+}
+$("#add-photo").onclick = () => openCamera(rules(state.settings), setPlanPhoto);
+$("#drop-photo").onclick = () => setPlanPhoto(null);
+
 let planning = 0;
 $("#plan").onclick = async () => {
   const description = field("description").value.trim();
-  if (!description) return editorError("What needs doing?");
+  if (!description && !planPhoto) return editorError("What needs doing?");
   const button = $("#plan"), attempt = ++planning;
   button.disabled = $("#by-hand").disabled = true;
   button.textContent = "Planning…";
   editorError();
   try {
-    const plan = await api("POST", "plan", { description, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone });
+    const plan = await api("POST", "plan", {
+      description,
+      timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+      photo: planPhoto && new Uint8Array(await planPhoto.blob.arrayBuffer()).toBase64(),
+    });
     // The dialog may have been closed while the model was thinking
     if (attempt === planning && editor.open) {
       for (const name of ["title", "notes", "proof", "standard"]) field(name).value = plan[name];
@@ -721,6 +748,7 @@ function stepRow(step) {
     el("button", { type: "button", className: "quiet", textContent: "Remove", onclick: () => row.remove() }),
   );
   if (step?.id) row.dataset.id = step.id;
+  if (step?.fromPhoto) row.dataset.fromPhoto = "1";
   return row;
 }
 $("#add-step").onclick = () => {
@@ -734,9 +762,9 @@ for (const button of form.querySelectorAll(".cancel")) button.onclick = () => ed
 $("#new").onclick = () => edit(null);
 
 /** A step that now asks for different proof is a new one, as its old photo doesn't answer it. */
-function editedStep(was, title, needsPhoto) {
+function editedStep(was, title, needsPhoto, fromPhoto) {
   const same = was && !(needsPhoto && (!was.needsPhoto || was.title !== title));
-  return { id: same ? was.id : crypto.randomUUID(), title, needsPhoto, fromPhoto: was?.fromPhoto ?? false };
+  return { id: same ? was.id : crypto.randomUUID(), title, needsPhoto, fromPhoto: was?.fromPhoto ?? fromPhoto };
 }
 
 form.onsubmit = async (event) => {
@@ -760,12 +788,14 @@ form.onsubmit = async (event) => {
     standard: field("standard").value.trim(),
     placeId: field("proof").value === "place" ? field("placeId").value : null,
     steps: [...$("#step-rows").children]
-      .map((row) => editedStep(editing?.steps.find((s) => s.id === row.dataset.id), $(".title", row).value.trim(), $("[type=checkbox]", row).checked))
+      .map((row) => editedStep(editing?.steps.find((s) => s.id === row.dataset.id), $(".title", row).value.trim(), $("[type=checkbox]", row).checked, Boolean(row.dataset.fromPhoto)))
       .filter((s) => s.title),
     timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
   };
+  const before = !editing && body.proof === "before_after" ? planPhoto : null;
   editor.close();
   await change(body, editing ? "PUT" : "POST", editing ? `tasks/${editing.id}` : "tasks", body);
+  if (before) await sendPhoto(body, "photos/before", before);
 };
 
 $("#suggest").onclick = async () => {

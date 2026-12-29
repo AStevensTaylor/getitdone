@@ -467,3 +467,12 @@ test("whoever is given a task doesn't learn where the giver's place is", async (
   assert.deepEqual(data.open[0].place, { id: places[0].id, name: "Home" });
   assert.deepEqual(data.places, []);
 });
+
+test("a photo can go along with a description, or stand in for one", async (t) => {
+  const { call, vision } = await app(t);
+  const plan = (description: string, photo?: string) => call("POST", "/api/plan", { description, timeZone: "UTC", photo });
+  assert.equal((await plan("")).status, 400);
+  assert.equal((await plan("x", Buffer.from("not a photo").toString("base64"))).status, 415);
+  assert.equal((await plan("", JPEG.toString("base64"))).status, 200);
+  assert.deepEqual(vision.calls.map((c) => c.hasBefore), [true]);
+});

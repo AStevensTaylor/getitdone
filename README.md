@@ -4,10 +4,12 @@
 
 A to-do list that checks your work. One small server holds your tasks and photos and serves the app, which you open in a browser or install on your phone's home screen.
 
+- **Say it in your own words**: "clean the kitchen properly every Sunday evening" becomes a task with a due time, repeats, steps and the right check. Add a photo of how it looks now, and the steps are about what's in it. You see it all before it's saved.
 - **One-off tasks**, with or without a due time. They stay on the list, overdue, until you deal with them.
 - **Repeating tasks**: every day, weekday, week, two weeks or month. Finishing, skipping or missing one adds the next.
 - **Photo checks**: a vision model on your own hardware decides whether your photo meets the standard you wrote.
 - **Before and after checks**: take a photo before you start, and the finished photo is compared with it.
+- **Being there**: a task can be finished by checking in at a place you've saved, such as the gym.
 - **Steps**: "Break it down" splits a task into a checklist. With a before photo, or a finished photo that failed, the steps are about what's in the picture. Any step can ask for its own photo, which has to pass before the task can be finished.
 - **Locked tasks**: a locked task can't be changed, skipped or deleted, only done. Unlocking takes 24 hours.
 - **Several people**: everyone has their own list, and can give tasks to others.
@@ -86,6 +88,16 @@ Photos go only to that server. If it's off, they wait, and are checked within a 
 - A daily or weekday task counts as missed 12 hours after it's due, others after 24 hours. Missed runs don't pile up.
 - Steps carry over to the next one, unticked. Steps worked out from a photo don't, as they were about that day's mess.
 - Editing a repeating task changes the ones after it too. Deleting it stops the repeats.
+
+## Settings
+
+You can lock every new task, limit how far tasks can be put off, make the photo checks lenient or strict, accept only photos taken in the app, choose how finely tasks are broken down and how often photos are asked for, and get reminders ahead of time.
+
+A task keeps the lock, limit and strictness it was added with. Loosening the settings later only affects new tasks.
+
+## Checking in at a place
+
+Save places under Settings, from where you are or from coordinates. You need to be within 150 metres, plus up to 100 more when your device isn't sure where it is. The server keeps the places you save, and for each check-in only how far off you were. People you give a task to see the place's name, not where it is. A device can be made to lie about its location, so this keeps you honest rather than proving anything to others.
 
 ## Giving tasks to others
 
