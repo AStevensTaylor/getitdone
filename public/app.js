@@ -147,7 +147,7 @@ function apply(view, op) {
   if (!id) {
     const { steps, timeZone: _, ...fields } = op.body;
     return place({
-      ...fields, ...rules(view.settings), firstDue: fields.due, latestDue: null, checkIn: null, place: placeOf(view, null, fields.placeId), ownerId: fields.ownerId ?? view.me, creatorId: view.me, status: "open", opensAt: null, closedAt: null, unlockAt: null, before: null, after: null,
+      ...fields, ...rules(view.settings), firstDue: fields.due, latestDue: null, checkIn: null, points: 0, run: 0, place: placeOf(view, null, fields.placeId), ownerId: fields.ownerId ?? view.me, creatorId: view.me, status: "open", opensAt: null, closedAt: null, unlockAt: null, before: null, after: null,
       steps: steps.map((s) => ({ ...s, done: false, photo: null })),
     });
   }
@@ -248,7 +248,8 @@ function meta(task) {
   if (task.repeat) parts.push(el("span", { textContent: `${parts.length ? ", " : ""}${REPEAT_TEXT[task.repeat]}` }));
   const who = task.ownerId !== state.me ? `For ${person(task.ownerId)}` : task.creatorId !== state.me ? `From ${person(task.creatorId)}` : null;
   const lock = task.status === "open" && task.locked && (!task.unlockAt ? "Locked" : task.unlockUnsent && offline ? "Unlocks 24 hours after you're back online" : `Unlocks ${when(task.unlockAt)}`);
-  for (const extra of [who, lock]) if (extra) parts.push(el("span", { textContent: `${parts.length ? ", " : ""}${parts.length ? extra[0].toLowerCase() + extra.slice(1) : extra}` }));
+  const run = task.run > 1 && `${task.run} in a row`;
+  for (const extra of [who, lock, run]) if (extra) parts.push(el("span", { textContent: `${parts.length ? ", " : ""}${parts.length ? extra[0].toLowerCase() + extra.slice(1) : extra}` }));
   return parts.length ? el("p", { className: "meta" }, parts) : null;
 }
 
@@ -418,7 +419,7 @@ function card(task) {
 
 function closedRow(task, open) {
   const row = el("details", { className: "closed", open },
-    el("summary", {}, el("span", { textContent: task.title }), el("span", { className: "soft", textContent: `${STATUS_TEXT[task.status]}${isMine(task) ? "" : ` by ${person(task.ownerId)}`} ${when(task.closedAt)}` })),
+    el("summary", {}, el("span", { textContent: task.title }), el("span", { className: "soft", textContent: `${STATUS_TEXT[task.status]}${isMine(task) ? "" : ` by ${person(task.ownerId)}`} ${when(task.closedAt)}${task.points ? `, +${task.points}` : ""}` })),
     meta(task),
     task.notes && el("p", { textContent: task.notes }),
     photos(task),
@@ -658,6 +659,7 @@ function edit(task) {
   $("#editor-title").textContent = task ? "Edit task" : "Add task";
   if (task) {
     for (const name of ["title", "notes", "proof", "standard"]) field(name).value = task[name];
+    field("size").value = task.size;
     field("repeat").value = task.repeat ?? "";
     field("due").value = task.due ? localValue(new Date(task.due)) : "";
   }
@@ -710,6 +712,7 @@ $("#plan").onclick = async () => {
     // The dialog may have been closed while the model was thinking
     if (attempt === planning && editor.open) {
       for (const name of ["title", "notes", "proof", "standard"]) field(name).value = plan[name];
+      field("size").value = plan.size;
       field("repeat").value = plan.repeat ?? "";
       field("due").value = plan.due ? localValue(new Date(plan.due)) : "";
       showPlaces(state.places?.find((p) => p.id === plan.placeId));
@@ -784,6 +787,7 @@ form.onsubmit = async (event) => {
     ownerId: field("ownerId").value,
     due: untouched ? editing.due : dueField ? new Date(dueField).toISOString() : null,
     repeat,
+    size: field("size").value,
     proof: field("proof").value,
     standard: field("standard").value.trim(),
     placeId: field("proof").value === "place" ? field("placeId").value : null,
@@ -853,6 +857,50 @@ settingsForm.onsubmit = async (event) => {
     $(".error", settingsForm).textContent = e.message;
   }
 };
+
+// ---- Progress ----
+
+$("#stats .cancel").onclick = () => $("#stats").close();
+$("#open-stats").onclick = async () => {
+  try {
+    showStats(await api("GET", `stats?timeZone=${encodeURIComponent(Intl.DateTimeFormat().resolvedOptions().timeZone)}`));
+  } catch (e) {
+    banner(e.offline ? "Progress needs a connection." : e.message);
+  }
+};
+function showStats(s) {
+  const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+  const number = (value, label) => el("div", {}, el("b", { textContent: value }), el("span", { textContent: label }));
+  $("#stats .numbers").replaceChildren(
+    number(s.points.toLocaleString(), "points in all"),
+    number(plural(s.streak, "day"), "streak"),
+    number(plural(s.bestStreak, "day"), "best streak"),
+    number(s.done ? `${Math.round((100 * s.onTime) / s.done)}%` : "None yet", s.done ? `on time, of ${s.done} done` : "done in 30 days"),
+    number(String(s.missed), "missed in 30 days"),
+    number(String(s.snoozed), "put off in 30 days"),
+  );
+  const most = Math.max(1, ...s.days.map((d) => d.points));
+  const name = (d) => new Date(`${d.date}T12:00`).toLocaleDateString([], { weekday: "short", day: "numeric", month: "short" });
+  const describe = (d) => `${name(d)}: ${plural(d.points, "point")}, ${plural(d.done, "task")} done`;
+  const show = (d, bar) => {
+    $("#day").textContent = describe(d);
+    for (const b of document.querySelectorAll(".bars .on")) b.classList.remove("on");
+    bar.classList.add("on");
+  };
+  const bars = s.days.map((d) => {
+    const fill = el("i");
+    // Through the style object, as the page's security policy doesn't allow style attributes
+    fill.style.height = `${(100 * d.points) / most}%`;
+    const bar = el("button", { type: "button", ariaLabel: describe(d) }, fill);
+    bar.onpointerenter = bar.onfocus = bar.onclick = () => show(d, bar);
+    return bar;
+  });
+  $("#stats .bars").replaceChildren(...bars);
+  $("#stats .ends span").textContent = name(s.days[0]);
+  $("#stats tbody").replaceChildren(...s.days.toReversed().map((d) => el("tr", {}, el("td", { textContent: name(d) }), el("td", { textContent: String(d.done) }), el("td", { textContent: String(d.points) }))));
+  $("#stats").showModal();
+  show(s.days.at(-1), bars.at(-1));
+}
 
 // ---- Places ----
 

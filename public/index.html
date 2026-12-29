@@ -29,6 +29,7 @@
 
 <footer id="footer" hidden>
   <span id="me"></span>
+  <button type="button" id="open-stats">Progress</button>
   <button type="button" id="open-settings">Settings</button>
   <button type="button" id="reminders" hidden></button>
 </footer>
@@ -67,6 +68,15 @@
         </select>
       </label>
     </div>
+    <label>How big is it?
+      <select name="size">
+        <option value="tiny">Tiny, under 5 minutes: 10 points</option>
+        <option value="small" selected>Small, up to 20 minutes: 20 points</option>
+        <option value="medium">Medium, up to an hour: 30 points</option>
+        <option value="large">Large, a few hours: 50 points</option>
+        <option value="huge">Huge, a day or more: 80 points</option>
+      </select>
+    </label>
     <fieldset>
       <legend>How is it checked?</legend>
       <label class="choice"><input type="radio" name="proof" value="none" checked> <span>I tick it off</span></label>
@@ -91,6 +101,18 @@
     </div>
     </div>
   </form>
+</dialog>
+
+<dialog id="stats" aria-labelledby="stats-title">
+  <h2 id="stats-title">Progress</h2>
+  <div class="numbers"></div>
+  <h3>Points a day, last 30 days</h3>
+  <p id="day" class="soft" role="status"></p>
+  <div class="bars"></div>
+  <div class="ends soft"><span></span><span>Today</span></div>
+  <details><summary>Show as a table</summary><table><thead><tr><th>Day</th><th>Done</th><th>Points</th></tr></thead><tbody></tbody></table></details>
+  <p class="soft">Proving a task with a photo or by being there is worth half as much again. After its first due time, a task is worth half.</p>
+  <div class="actions"><button type="button" class="cancel">Close</button></div>
 </dialog>
 
 <dialog id="place" aria-labelledby="place-title">

@@ -3,6 +3,7 @@
 
 import { z } from "zod";
 import { firstDue, REPEATS, type Repeat } from "./schedule.ts";
+import { SIZES, type Size } from "./stats.ts";
 import type { Place } from "./place.ts";
 import type { Settings, Strictness } from "./settings.ts";
 import { isPhotoProof, PHOTO_PROOFS, type MediaType, type Proof, type StepInput } from "./store.ts";
@@ -32,6 +33,7 @@ export interface Plan {
   repeat: Repeat | null;
   proof: Proof;
   standard: string;
+  size: Size;
   steps: StepInput[];
   /** The saved place that proves it, for proof "place". */
   placeId: string | null;
@@ -106,6 +108,7 @@ const Planned = z.object({
   place: z.string().describe("If being there is the proof: the name of one of their saved places, exactly as listed. Otherwise empty"),
   proof: z.enum(PHOTO_PROOFS).describe("none, if being at a saved place is the proof"),
   standard: z.string().describe("What the finished photo must show, in one sentence. Empty if proof is none"),
+  size: z.enum(SIZES).describe("How much work it honestly is for most people. tiny: under 5 minutes. small: up to 20 minutes. medium: up to an hour. large: a few hours. huge: a day or more"),
   steps: z.array(z.object({ title: z.string().describe("A short instruction"), needs_photo: z.boolean() })).describe("The steps in the order to do them. Empty for a job that is a single action"),
 });
 
@@ -319,6 +322,7 @@ export class LocalVision implements Vision {
       proof: place ? "place" : photo && r.proof === "photo" ? "before_after" : r.proof,
       placeId: place?.id ?? null,
       standard: place || r.proof === "none" ? "" : r.standard.trim().slice(0, 500),
+      size: r.size,
       steps: taste.detail === "none" ? [] : asSteps(r.steps).map((s) => ({ ...s, fromPhoto: photo !== null })),
     };
   }

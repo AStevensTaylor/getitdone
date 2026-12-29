@@ -7,6 +7,7 @@ import { join } from "node:path";
 import type { CheckIn, Place } from "./place.ts";
 import type { Signature, Source } from "./signature.ts";
 import { graceMs, nextDue, type Repeat } from "./schedule.ts";
+import { pointsFor, summarise, type Result, type Size, type Stats } from "./stats.ts";
 import { Settings, type TaskRules } from "./settings.ts";
 
 /** The proofs that need the model or nothing. */
@@ -44,6 +45,8 @@ export interface TaskInput {
   proof: Proof;
   standard: string;
   repeat: Repeat | null;
+  /** Left out: small, or what it was. */
+  size?: Size | undefined;
   timeZone: string;
   /** Where to be, for a task proved that way. */
   place?: Place | null | undefined;
@@ -72,8 +75,9 @@ export interface Step {
   fromPhoto: boolean;
 }
 
-export interface Task extends Omit<TaskInput, "id" | "timeZone" | "steps" | "ownerId" | "place">, TaskRules {
+export interface Task extends Omit<TaskInput, "id" | "timeZone" | "steps" | "ownerId" | "place" | "size">, TaskRules {
   id: string;
+  size: Size;
   place: Place | null;
   checkIn: CheckIn | null;
   /** When it was due before it was put off. */
@@ -130,6 +134,12 @@ CREATE TABLE IF NOT EXISTS users (
 CREATE TABLE IF NOT EXISTS ops (
   id TEXT NOT NULL, userId TEXT NOT NULL, at TEXT NOT NULL, PRIMARY KEY (id, userId)
 ) STRICT;
+-- How each task ended, for points and streaks. Outlives the task, so it doesn't say what it was
+CREATE TABLE IF NOT EXISTS results (
+  taskId TEXT PRIMARY KEY, userId TEXT NOT NULL, seriesId TEXT, status TEXT NOT NULL, points INTEGER NOT NULL,
+  due TEXT, closedAt TEXT NOT NULL, snoozed INTEGER NOT NULL
+) STRICT;
+CREATE INDEX IF NOT EXISTS results_user ON results(userId, closedAt);
 CREATE TABLE IF NOT EXISTS places (
   id TEXT PRIMARY KEY, userId TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, name TEXT NOT NULL, lat REAL NOT NULL, lon REAL NOT NULL
 ) STRICT;
@@ -145,7 +155,7 @@ CREATE TABLE IF NOT EXISTS tasks (
   status TEXT NOT NULL DEFAULT 'open', createdAt TEXT NOT NULL, closedAt TEXT, steps TEXT NOT NULL DEFAULT '[]',
   ownerId TEXT, creatorId TEXT, reminded INTEGER NOT NULL DEFAULT 0,
   locked INTEGER NOT NULL DEFAULT 0, unlockAt TEXT,
-  place TEXT, checkIn TEXT,
+  place TEXT, checkIn TEXT, size TEXT NOT NULL DEFAULT 'small', snoozed INTEGER NOT NULL DEFAULT 0,
   firstDue TEXT, maxSnooze INTEGER, strictness TEXT NOT NULL DEFAULT 'normal', cameraOnly INTEGER NOT NULL DEFAULT 0
 ) STRICT;
 CREATE INDEX IF NOT EXISTS tasks_status ON tasks(status, closedAt);
@@ -167,7 +177,7 @@ CREATE INDEX IF NOT EXISTS checks_photo ON checks(photoId);
 const SELECT_TASK = "SELECT t.*, s.repeat FROM tasks t LEFT JOIN series s ON s.id = t.seriesId";
 
 const asTask = (row: unknown): Task => {
-  const { reminded: _, ...r } = row as Omit<Task, "steps" | "locked" | "cameraOnly" | "place" | "checkIn"> & { steps: string; place: string | null; checkIn: string | null; reminded: number; locked: number; cameraOnly: number };
+  const { reminded: _, snoozed: _s, ...r } = row as Omit<Task, "steps" | "locked" | "cameraOnly" | "place" | "checkIn"> & { steps: string; place: string | null; checkIn: string | null; reminded: number; snoozed: number; locked: number; cameraOnly: number };
   return { ...r, locked: r.locked === 1, cameraOnly: r.cameraOnly === 1, place: r.place ? (JSON.parse(r.place) as Place) : null, checkIn: r.checkIn ? (JSON.parse(r.checkIn) as CheckIn) : null, steps: JSON.parse(r.steps) as Step[] };
 };
 const newStep = ({ id, title, needsPhoto }: StepInput, fromPhoto = false): Step => ({ id: id ?? randomUUID(), title, needsPhoto, done: false, fromPhoto });
@@ -214,7 +224,36 @@ export class Store {
     this.#addColumn("tasks", "place", "TEXT");
     this.#addColumn("tasks", "checkIn", "TEXT");
     this.#db.exec("UPDATE tasks SET firstDue = due WHERE firstDue IS NULL AND due IS NOT NULL");
+    this.#addColumn("tasks", "size", "TEXT NOT NULL DEFAULT 'small'");
+    this.#addColumn("tasks", "snoozed", "INTEGER NOT NULL DEFAULT 0");
     this.#now = now;
+    // Tasks closed before there were points
+    for (const row of this.#db.prepare(`${SELECT_TASK} WHERE t.status <> 'open' AND t.ownerId IS NOT NULL AND t.id NOT IN (SELECT taskId FROM results)`).all()) this.#addResult(asTask(row));
+  }
+
+  #addResult(task: Task): void {
+    const points = task.status === "done" ? pointsFor(task, Date.parse(task.closedAt!)) : 0;
+    this.#db
+      .prepare("INSERT OR REPLACE INTO results (taskId, userId, seriesId, status, points, due, closedAt, snoozed) SELECT id, ownerId, seriesId, status, ?, firstDue, closedAt, snoozed FROM tasks WHERE id = ?")
+      .run(points, task.id);
+  }
+
+  stats(userId: string, timeZone: string): Stats {
+    const results = this.#db.prepare("SELECT status, points, due, closedAt, snoozed FROM results WHERE userId = ?").all(userId) as unknown as Result[];
+    const open = this.#db.prepare("SELECT firstDue FROM tasks WHERE status = 'open' AND ownerId = ? AND firstDue IS NOT NULL").all(userId) as Array<{ firstDue: string }>;
+    return summarise(results, open.map((t) => t.firstDue), timeZone, this.#now());
+  }
+
+  /** What a finished task earned. */
+  pointsOf(taskId: string): number {
+    return (this.#db.prepare("SELECT points FROM results WHERE taskId = ?").get(taskId) as { points: number } | undefined)?.points ?? 0;
+  }
+
+  /** How many times in a row a repeating task was done. Skipping neither counts nor breaks it. */
+  runOf(seriesId: string): number {
+    const rows = this.#db.prepare("SELECT status FROM results WHERE seriesId = ? AND status <> 'skipped' ORDER BY due DESC").all(seriesId) as Array<{ status: string }>;
+    const missed = rows.findIndex((r) => r.status === "missed");
+    return missed === -1 ? rows.length : missed;
   }
 
   #addColumn(table: string, name: string, type: string): void {
@@ -373,7 +412,7 @@ export class Store {
     return this.#tx(() => {
       const { lockNew, maxSnooze, strictness, cameraOnly } = this.settings(creatorId);
       const seriesId = input.repeat && input.due ? this.#addSeries(input.repeat, input.due, input.timeZone) : null;
-      return this.#insert({ ...input, place: input.place ?? null, id: input.id ?? randomUUID(), ownerId: input.ownerId ?? creatorId, creatorId, seriesId, opensAt: null, locked: lockNew, unlockAt: null, maxSnooze, strictness, cameraOnly, steps: editSteps([], input.steps ?? []) });
+      return this.#insert({ ...input, size: input.size ?? "small", place: input.place ?? null, id: input.id ?? randomUUID(), ownerId: input.ownerId ?? creatorId, creatorId, seriesId, opensAt: null, locked: lockNew, unlockAt: null, maxSnooze, strictness, cameraOnly, steps: editSteps([], input.steps ?? []) });
     });
   }
 
@@ -383,11 +422,11 @@ export class Store {
     return id;
   }
 
-  #insert(t: Pick<Task, "id" | "title" | "notes" | "due" | "proof" | "standard" | "seriesId" | "opensAt" | "steps" | "ownerId" | "creatorId" | "locked" | "unlockAt" | "place" | keyof TaskRules>): Task {
+  #insert(t: Pick<Task, "id" | "title" | "notes" | "due" | "proof" | "standard" | "seriesId" | "opensAt" | "steps" | "ownerId" | "creatorId" | "locked" | "unlockAt" | "place" | "size" | keyof TaskRules>): Task {
     const { id } = t;
     this.#db
-      .prepare("INSERT INTO tasks (id, seriesId, title, notes, due, opensAt, proof, standard, createdAt, steps, ownerId, creatorId, locked, unlockAt, firstDue, maxSnooze, strictness, cameraOnly, place) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
-      .run(id, t.seriesId, t.title, t.notes, t.due, t.opensAt, t.proof, t.standard, this.#iso(), JSON.stringify(t.steps), t.ownerId, t.creatorId, t.locked ? 1 : 0, t.unlockAt, t.due, t.maxSnooze, t.strictness, t.cameraOnly ? 1 : 0, t.place && JSON.stringify(t.place));
+      .prepare("INSERT INTO tasks (id, seriesId, title, notes, due, opensAt, proof, standard, createdAt, steps, ownerId, creatorId, locked, unlockAt, firstDue, maxSnooze, strictness, cameraOnly, place, size) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
+      .run(id, t.seriesId, t.title, t.notes, t.due, t.opensAt, t.proof, t.standard, this.#iso(), JSON.stringify(t.steps), t.ownerId, t.creatorId, t.locked ? 1 : 0, t.unlockAt, t.due, t.maxSnooze, t.strictness, t.cameraOnly ? 1 : 0, t.place && JSON.stringify(t.place), t.size);
     return this.get(id)!;
   }
 
@@ -404,8 +443,8 @@ export class Store {
         opensAt = null;
       }
       this.#db
-        .prepare("UPDATE tasks SET seriesId = ?, title = ?, notes = ?, due = ?, opensAt = ?, proof = ?, standard = ?, steps = ?, ownerId = ?, reminded = reminded AND due IS ?, firstDue = coalesce(firstDue, ?), place = ? WHERE id = ?")
-        .run(seriesId, input.title, input.notes, input.due, opensAt, input.proof, input.standard, JSON.stringify(input.steps ? editSteps(task.steps, input.steps) : task.steps), input.ownerId ?? task.ownerId, input.due, input.due, input.place ? JSON.stringify(input.place) : null, id);
+        .prepare("UPDATE tasks SET seriesId = ?, title = ?, notes = ?, due = ?, opensAt = ?, proof = ?, standard = ?, steps = ?, ownerId = ?, reminded = reminded AND due IS ?, firstDue = coalesce(firstDue, ?), place = ?, size = ? WHERE id = ?")
+        .run(seriesId, input.title, input.notes, input.due, opensAt, input.proof, input.standard, JSON.stringify(input.steps ? editSteps(task.steps, input.steps) : task.steps), input.ownerId ?? task.ownerId, input.due, input.due, input.place ? JSON.stringify(input.place) : null, input.size ?? task.size, id);
       return this.get(id);
     });
   }
@@ -424,7 +463,7 @@ export class Store {
 
   /** Put an open task off, this time only: a repeating one keeps its rhythm. */
   snooze(id: string, until: string): void {
-    this.#db.prepare("UPDATE tasks SET due = ?, reminded = 0 WHERE id = ? AND status = 'open'").run(until, id);
+    this.#db.prepare("UPDATE tasks SET due = ?, reminded = 0, snoozed = snoozed + 1 WHERE id = ? AND status = 'open'").run(until, id);
   }
 
   /** Lock an open task, for good or until `unlockAt`. */
@@ -500,6 +539,7 @@ export class Store {
       const task = this.get(id);
       if (!task || !this.wasOpen(task, at)) return false;
       this.#db.prepare("UPDATE tasks SET status = ?, closedAt = ? WHERE id = ?").run(status, new Date(at).toISOString(), id);
+      this.#addResult(this.get(id)!);
       // Closing it as missed already added the next one
       if (task.status === "open" && task.seriesId && task.due) {
         const s = this.#db.prepare("SELECT start, timeZone, repeat FROM series WHERE id = ?").get(task.seriesId) as { start: string; timeZone: string; repeat: Repeat };

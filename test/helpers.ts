@@ -61,7 +61,7 @@ export class FakeVision implements Vision {
   }
   async plan(description: string, _timeZone: string, _taste: unknown, _places: unknown = [], photo: Image | null = null) {
     this.calls.push({ kind: `plan ${description}`, job: { title: "", notes: "", standard: "" }, hasBefore: photo !== null });
-    return { title: description, notes: "", due: null, repeat: null, proof: "photo" as const, standard: "It's done", steps: [{ title: "Start", needsPhoto: true }], placeId: null };
+    return { title: description, notes: "", due: null, repeat: null, proof: "photo" as const, standard: "It's done", steps: [{ title: "Start", needsPhoto: true }], placeId: null, size: "medium" as const };
   }
   async suggest() {
     return { proof: "before_after" as const, standard: "The sink is empty" };

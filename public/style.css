@@ -74,6 +74,19 @@ dialog h2 { margin: 0 0 12px; font-size: 1.15rem; }
 #places li { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 #plan-photo { display: flex; align-items: center; gap: 10px; }
 #plan-photo img { width: 96px; height: 72px; object-fit: cover; border-radius: 8px; }
+#stats h3 { margin: 16px 0 0; font-size: .95rem; }
+.numbers { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px 8px; }
+.numbers b { display: block; font-size: 1.4rem; line-height: 1.2; }
+.numbers span { color: var(--soft); font-size: .85rem; }
+.bars { display: flex; align-items: flex-end; height: 120px; border-bottom: 1px solid var(--line); }
+.bars button { display: flex; flex: 1; align-items: flex-end; min-width: 0; min-height: 0; height: 100%; padding: 0 1px; border: 0; border-radius: 0; background: none; }
+.bars i { display: block; width: 100%; border-radius: 4px 4px 0 0; background: var(--accent); }
+.bars button:is(:hover, :focus-visible, .on) i { background: var(--ink); }
+#day { min-height: 1.45em; margin: 4px 0; }
+.ends { display: flex; justify-content: space-between; margin: 4px 0 12px; }
+#stats table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+#stats :is(td, th) { padding: 4px 0; text-align: right; }
+#stats :is(td, th):first-child { text-align: left; }
 #snooze .choices { display: grid; gap: 8px; margin-bottom: 12px; }
 #camera video, #still { display: block; width: 100%; max-height: calc(100dvh - 160px); object-fit: contain; border-radius: 10px; background: #000; }
 #camera .actions { flex-wrap: wrap; margin-top: 12px; }

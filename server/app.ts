@@ -10,6 +10,7 @@ import { isPushEndpoint, type Notifier, type Push } from "./notify.ts";
 import { isSigned, SOURCES, type Signature, type Source } from "./signature.ts";
 import { CheckInBody, metresBetween, notThere, PlaceBody, type Place } from "./place.ts";
 import { isTimeZone, REPEATS } from "./schedule.ts";
+import { SIZES } from "./stats.ts";
 import { Settings } from "./settings.ts";
 import { isPhotoProof, PROOFS, type MediaType, type PhotoKind, type Store, type Task, type TaskInput, type TaskView, type User } from "./store.ts";
 import { NoAnswer, VisionUnavailable, type Vision } from "./vision.ts";
@@ -38,6 +39,7 @@ const TaskBody = z
     proof: z.enum(PROOFS).default("none"),
     standard: z.string().trim().max(500).default(""),
     repeat: z.enum(REPEATS).nullable().default(null),
+    size: z.enum(SIZES).optional(),
     timeZone: z.string().refine(isTimeZone, "Unknown time zone"),
     ownerId: z.string().optional(),
     /** One of the person's saved places, or the one the task has. */
@@ -145,7 +147,7 @@ export function createApp({ store, checker, vision, notifier, push, auth }: AppO
   const list = (me: User) => {
     const people = store.users().map(({ id, name }) => ({ id, name }));
     // Whoever gets a task learns the name of the place, but not where someone else's home is
-    const withLimit = (t: TaskView) => ({ ...t, latestDue: store.latestDue(t), place: t.place && (t.creatorId === me.id ? t.place : { id: t.place.id, name: t.place.name }) });
+    const withLimit = (t: TaskView) => ({ ...t, latestDue: store.latestDue(t), points: t.status === "done" ? store.pointsOf(t.id) : 0, run: t.seriesId ? store.runOf(t.seriesId) : 0, place: t.place && (t.creatorId === me.id ? t.place : { id: t.place.id, name: t.place.name }) });
     return { me: me.id, people, settings: store.settings(me.id), places: store.places(me.id), open: store.open(me.id).map(withLimit), given: store.given(me.id).map(withLimit), closed: store.closed(me.id, 50).map(withLimit), problem: checker.problem };
   };
 
@@ -473,6 +475,11 @@ export function createApp({ store, checker, vision, notifier, push, auth }: AppO
         const mediaType = bytes && sniff(bytes);
         if (bytes && !mediaType) throw new HttpError(415, "That isn't a JPEG, PNG or WebP photo.");
         return json(res, 200, await vision.plan(description || "Do what the photo shows needs doing", timeZone, store.settings(me.id), store.places(me.id), bytes && mediaType ? { bytes, mediaType } : null));
+      }
+      case "GET stats": {
+        const timeZone = new URL(req.url!, "http://localhost").searchParams.get("timeZone");
+        if (!isTimeZone(timeZone)) throw new HttpError(400, "Unknown time zone");
+        return json(res, 200, store.stats(me.id, timeZone));
       }
       case "GET push":
         return json(res, 200, { publicKey: push.publicKey });
