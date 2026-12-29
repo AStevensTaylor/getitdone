@@ -35,6 +35,19 @@
 <dialog id="editor" aria-labelledby="editor-title">
   <form method="dialog">
     <h2 id="editor-title">Add task</h2>
+    <div id="describe">
+      <label>What needs doing?
+        <textarea name="description" maxlength="2000" rows="5" placeholder="Clean the kitchen properly every Sunday evening, including the oven"></textarea>
+      </label>
+      <p class="soft">Say it however you like. You'll see the due time, steps and photo checks before it's saved.</p>
+      <p class="error" role="alert"></p>
+      <div class="actions">
+        <button type="button" class="cancel">Cancel</button>
+        <button type="button" id="by-hand">Fill it in myself</button>
+        <button type="button" id="plan" class="primary">Plan it</button>
+      </div>
+    </div>
+    <div id="fields">
     <label>What needs doing? <input name="title" maxlength="120" required autocomplete="off" placeholder="Clean the kitchen"></label>
     <label id="for">For <select name="ownerId"></select></label>
     <label>Notes <textarea name="notes" maxlength="1000" rows="2"></textarea></label>
@@ -68,8 +81,9 @@
     </fieldset>
     <p class="error" role="alert"></p>
     <div class="actions">
-      <button type="button" id="cancel">Cancel</button>
+      <button type="button" class="cancel">Cancel</button>
       <button class="primary" id="save">Save</button>
+    </div>
     </div>
   </form>
 </dialog>

@@ -568,7 +568,12 @@ camera.onclose = () => {
 const editor = $("#editor");
 const form = $("#editor form");
 const field = (name) => form.elements.namedItem(name);
-const editorError = (message = "") => ($(".error", form).textContent = message);
+const editorError = (message = "") => form.querySelectorAll(".error").forEach((e) => (e.textContent = message));
+/** Show the description box, or the task's own fields. */
+const showFields = (yes) => {
+  $("#describe").hidden = yes;
+  $("#fields").hidden = !yes;
+};
 const syncStandard = () => ($("#standard").hidden = field("proof").value === "none");
 let editing = null;
 
@@ -588,8 +593,50 @@ function edit(task) {
   $("#for").hidden = people.length === 0;
   syncStandard();
   $("#step-rows").replaceChildren(...(task?.steps ?? []).map(stepRow));
+  showFields(Boolean(task));
   editor.showModal();
 }
+
+$("#by-hand").onclick = () => {
+  editorError();
+  // What they've written already is a start
+  field("title").value = field("description").value.trim().slice(0, 120);
+  showFields(true);
+  field("title").focus();
+};
+let planning = 0;
+$("#plan").onclick = async () => {
+  const description = field("description").value.trim();
+  if (!description) return editorError("What needs doing?");
+  const button = $("#plan"), attempt = ++planning;
+  button.disabled = $("#by-hand").disabled = true;
+  button.textContent = "Planning…";
+  editorError();
+  try {
+    const plan = await api("POST", "plan", { description, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone });
+    // The dialog may have been closed while the model was thinking
+    if (attempt === planning && editor.open) {
+      for (const name of ["title", "notes", "proof", "standard"]) field(name).value = plan[name];
+      field("repeat").value = plan.repeat ?? "";
+      field("due").value = plan.due ? localValue(new Date(plan.due)) : "";
+      $("#step-rows").replaceChildren(...plan.steps.map(stepRow));
+      syncStandard();
+      showFields(true);
+      editor.scrollTop = 0;
+    }
+  } catch (e) {
+    if (attempt === planning) editorError(e.offline ? "Planning needs a connection. You can fill it in yourself." : e.message);
+  }
+  if (attempt === planning) planReady();
+};
+function planReady() {
+  $("#plan").disabled = $("#by-hand").disabled = false;
+  $("#plan").textContent = "Plan it";
+}
+editor.addEventListener("close", () => {
+  planning++;
+  planReady();
+});
 
 function stepRow(step) {
   const title = el("input", { className: "title", maxLength: 200, value: step?.title ?? "", ariaLabel: "Step" });
@@ -606,7 +653,7 @@ function stepRow(step) {
     el("label", { className: "choice" }, el("input", { type: "checkbox", checked: step?.needsPhoto ?? false }), el("span", { textContent: "Photo" })),
     el("button", { type: "button", className: "quiet", textContent: "Remove", onclick: () => row.remove() }),
   );
-  if (step) row.dataset.id = step.id;
+  if (step?.id) row.dataset.id = step.id;
   return row;
 }
 $("#add-step").onclick = () => {
@@ -616,7 +663,7 @@ $("#add-step").onclick = () => {
 };
 
 form.addEventListener("change", syncStandard);
-$("#cancel").onclick = () => editor.close();
+for (const button of form.querySelectorAll(".cancel")) button.onclick = () => editor.close();
 $("#new").onclick = () => edit(null);
 
 /** A step that now asks for different proof is a new one, as its old photo doesn't answer it. */

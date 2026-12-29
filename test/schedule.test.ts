@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { nextDue } from "../server/schedule.ts";
+import { firstDue, nextDue, type Repeat } from "../server/schedule.ts";
 
 const LONDON = "Europe/London";
 const next = (start: string, repeat: Parameters<typeof nextDue>[2], after = start) => nextDue(start, LONDON, repeat, Date.parse(after));
@@ -23,4 +23,17 @@ test("monthly on the 31st uses short months' last day, then goes back to the 31s
 });
 test("runs that went by are skipped", () => {
   assert.equal(next("2026-12-01T09:00:00Z", "daily", "2026-12-10T12:00:00Z"), "2026-12-11T09:00:00.000Z");
+});
+
+test("the first due time copes with a missing or past day and time", () => {
+  const now = Date.parse("2026-01-07T19:00:00Z"); // a Wednesday
+  const due = (date: string, time: string, repeat: Repeat | null = null) => firstDue(date, time, "UTC", repeat, now)?.slice(0, 16) ?? null;
+  assert.equal(due("", ""), null);
+  assert.equal(due("next week", "late"), null);
+  assert.equal(due("2026-01-09", ""), "2026-01-09T18:00");
+  assert.equal(due("2026-01-07", ""), "2026-01-07T23:59");
+  assert.equal(due("", "20:00"), "2026-01-07T20:00");
+  assert.equal(due("", "08:00"), "2026-01-08T08:00");
+  assert.equal(due("", "", "daily"), "2026-01-07T23:59");
+  assert.equal(due("2026-01-07", "08:00", "weekly"), "2026-01-14T08:00");
 });

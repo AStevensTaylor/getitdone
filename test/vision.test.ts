@@ -56,3 +56,11 @@ test("server errors mean unavailable, not a verdict", async (t) => {
   }
   await assert.rejects(new LocalVision({ url: "http://127.0.0.1:1/v1", model: "m" }).checkBefore(job, photo), /isn't running/);
 });
+
+test("a description becomes a whole task, with the model's day and time in the person's zone", async (t) => {
+  const answer = { title: "Deep clean the kitchen", notes: "", repeat: "weekly", due_date: "2026-07-05", due_time: "19:00", proof: "before_after", standard: "The oven is clean", steps: [{ title: "Soak the racks", needs_photo: true }, { title: " ", needs_photo: false }] };
+  const { requests, vision } = await model(t, [JSON.stringify(answer)]);
+  const plan = await vision.plan("clean the kitchen on sundays at 7", "Europe/London", Date.parse("2026-07-01T10:00:00Z"));
+  assert.deepEqual(plan, { title: "Deep clean the kitchen", notes: "", repeat: "weekly", due: "2026-07-05T18:00:00.000Z", proof: "before_after", standard: "The oven is clean", steps: [{ title: "Soak the racks", needsPhoto: true }] });
+  assert.match(requests[0].body.messages[1].content[0].text, /Wednesday 2026-07-01 \(today\)[^]*Sunday 2026-07-05[^]*<time_now>11:00</);
+});

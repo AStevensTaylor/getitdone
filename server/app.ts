@@ -45,6 +45,7 @@ const TaskBody = z
   })
   .refine((t) => !t.repeat || t.due, "A repeating task needs a due time");
 const SuggestBody = z.object({ title: z.string().trim().min(1, "What needs doing?").max(120), notes: z.string().trim().max(1000).default("") });
+const PlanBody = z.object({ description: z.string().trim().min(1, "What needs doing?").max(2000), timeZone: z.string().refine(isTimeZone, "Unknown time zone") });
 const TickBody = z.object({ done: z.boolean() });
 const SubscribeBody = z.object({
   endpoint: z.string().max(2000).refine(isPushEndpoint, "This browser's push service isn't supported."),
@@ -388,6 +389,10 @@ export function createApp({ store, checker, vision, notifier, push, auth }: AppO
       }
       case "POST suggest":
         return json(res, 200, await vision.suggest(await readJson(req, SuggestBody)));
+      case "POST plan": {
+        const { description, timeZone } = await readJson(req, PlanBody);
+        return json(res, 200, await vision.plan(description, timeZone));
+      }
       case "GET push":
         return json(res, 200, { publicKey: push.publicKey });
       case "POST push":

@@ -27,6 +27,32 @@ export function nextDue(start: string, timeZone: string, repeat: Repeat, after: 
   }
 }
 
+/**
+ * When a task is first due, from a day (YYYY-MM-DD) and time (HH:MM) that may each be missing or nonsense. A day without
+ * a time means 18:00, or the end of the day when that has gone. A repeating task always gets one, as it needs it.
+ */
+export function firstDue(date: string, time: string, timeZone: string, repeat: Repeat | null, now: number): string | null {
+  const today = Temporal.Instant.fromEpochMilliseconds(now).toZonedDateTimeISO(timeZone);
+  const parse = <T>(fn: () => T): T | null => {
+    try {
+      return fn();
+    } catch {
+      return null;
+    }
+  };
+  const day = parse(() => Temporal.PlainDate.from(date));
+  const clock = parse(() => Temporal.PlainTime.from(time));
+  if (!day && !clock && !repeat) return null;
+  const at = (t: string | Temporal.PlainTime) => (day ?? today.toPlainDate()).toZonedDateTime({ timeZone, plainTime: t });
+  let due = at(clock ?? "18:00");
+  if (due.epochMilliseconds <= now && !clock) due = at("23:59");
+  const iso = new Date(due.epochMilliseconds).toISOString();
+  if (due.epochMilliseconds > now) return iso;
+  if (repeat) return nextDue(iso, timeZone, repeat, now);
+  // Only a time, and it's past: they mean tomorrow. With a day, it's what they said.
+  return day ? iso : new Date(due.add({ days: 1 }).epochMilliseconds).toISOString();
+}
+
 /** How long past its due time a repeating task can still be done before it counts as missed. */
 export function graceMs(repeat: Repeat): number {
   return repeat === "daily" || repeat === "weekdays" ? 12 * HOUR : 24 * HOUR;
