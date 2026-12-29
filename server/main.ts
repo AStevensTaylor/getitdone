@@ -1,8 +1,9 @@
 import { mkdirSync } from "node:fs";
-import { resolve } from "node:path";
+import { join, resolve } from "node:path";
 import { createApp } from "./app.ts";
 import { Checker } from "./checker.ts";
 import type { AuthMode } from "./identity.ts";
+import { WebMaps } from "./map.ts";
 import { Notifier, WebPush } from "./notify.ts";
 import { Store } from "./store.ts";
 import { LocalVision } from "./vision.ts";
@@ -34,7 +35,12 @@ const vision = new LocalVision({
 const push = new WebPush(dataDir, env.PUSH_CONTACT || "mailto:admin@example.com");
 const notifier = new Notifier(store, push);
 const checker = new Checker(store, vision, notifier);
-const server = createApp({ store, checker, vision, notifier, push, auth });
+const maps = new WebMaps({
+  tileUrl: env.MAP_TILE_URL || "https://tile.openstreetmap.org/{z}/{x}/{y}.png",
+  searchUrl: env.MAP_SEARCH_URL || "https://nominatim.openstreetmap.org/search",
+  cacheDir: join(dataDir, "map"),
+});
+const server = createApp({ store, checker, vision, notifier, push, maps, auth });
 
 // Every minute: close repeats that ran out of time, send reminders, and retry photos that waited for the model
 const tick = () => {

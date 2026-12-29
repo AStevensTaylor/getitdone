@@ -87,6 +87,14 @@ dialog h2 { margin: 0 0 12px; font-size: 1.15rem; }
 #stats table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
 #stats :is(td, th) { padding: 4px 0; text-align: right; }
 #stats :is(td, th):first-child { text-align: left; }
+.search { display: flex; gap: 8px; margin-top: 12px; }
+.search input { flex: 1; min-width: 0; margin: 0; }
+#found { margin: 8px 0 0; padding: 0; list-style: none; }
+#found button { width: 100%; min-height: 0; margin-bottom: 6px; text-align: left; font-size: .9rem; }
+.mapbox { position: relative; height: min(320px, 40dvh); margin: 12px 0 8px; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
+#map { height: 100%; background: var(--line); }
+#pin { position: absolute; top: 50%; left: 50%; z-index: 1000; width: 30px; height: 40px; transform: translate(-50%, -100%); pointer-events: none; fill: #a84f05; stroke: #fff; stroke-width: 1.5; }
+#pin circle { fill: #fff; stroke: none; }
 #snooze .choices { display: grid; gap: 8px; margin-bottom: 12px; }
 #camera video, #still { display: block; width: 100%; max-height: calc(100dvh - 160px); object-fit: contain; border-radius: 10px; background: #000; }
 #camera .actions { flex-wrap: wrap; margin-top: 12px; }

@@ -925,9 +925,77 @@ let placeAdded = null;
 function addPlace(then) {
   placeAdded = then;
   placeForm.reset();
+  $("#found").replaceChildren();
   $(".error", placeForm).textContent = "";
   $("#place").showModal();
+  void showMap();
 }
+
+let map = null, circle = null;
+/** Loaded when first needed, as most visits don't. */
+async function showMap() {
+  if (!map) {
+    try {
+      const css = el("link", { rel: "stylesheet", href: "/leaflet.css" });
+      const script = el("script", { src: "/leaflet.js" });
+      const loaded = [css, script].map((n) => new Promise((done, fail) => Object.assign(n, { onload: done, onerror: fail })));
+      document.head.append(css, script);
+      await Promise.all(loaded);
+    } catch {
+      $(".error", placeForm).textContent = "The map needs a connection.";
+      return;
+    }
+    const L = /** @type {any} */ (window).L;
+    map ??= L.map("map").setView([30, 0], 1);
+    L.tileLayer("/api/tiles/{z}/{x}/{y}", { maxZoom: 19, attribution: "© OpenStreetMap contributors" }).addTo(map);
+    map.attributionControl.setPrefix(false);
+    circle = L.circle(map.getCenter(), { radius: 150, color: "#a84f05", weight: 2, fillOpacity: 0.12, interactive: false }).addTo(map);
+    map.on("move", () => circle.setLatLng(map.getCenter()));
+  }
+  map.invalidateSize();
+  // Start near something they know, without asking for their location unprompted
+  const near = state.places?.at(-1);
+  if (near) map.setView([near.lat, near.lon], 13);
+}
+const goTo = (at) => map?.setView([at.lat, at.lon], 16);
+$("#here").onclick = async () => {
+  const error = $(".error", placeForm);
+  error.textContent = "";
+  $("#here").disabled = true;
+  try {
+    goTo(await position());
+  } catch (e) {
+    error.textContent = e.message;
+  }
+  $("#here").disabled = false;
+};
+async function findPlace() {
+  const error = $(".error", placeForm), query = placeForm.elements.namedItem("search").value.trim();
+  if (!query) return;
+  error.textContent = "";
+  $("#find").disabled = true;
+  try {
+    const { found } = await api("GET", `find?q=${encodeURIComponent(query)}`);
+    $("#found").replaceChildren(...found.map((f) => el("li", {}, el("button", {
+      type: "button",
+      textContent: f.name,
+      onclick: () => {
+        $("#found").replaceChildren();
+        goTo(f);
+      },
+    }))));
+    if (!found.length) error.textContent = "Nothing found. Try a postcode, or move the map yourself.";
+  } catch (e) {
+    error.textContent = e.message;
+  }
+  $("#find").disabled = false;
+}
+$("#find").onclick = findPlace;
+placeForm.elements.namedItem("search").onkeydown = (event) => {
+  if (event.key !== "Enter" || event.isComposing) return;
+  event.preventDefault();
+  void findPlace();
+};
 $("#add-place").onclick = () => addPlace(null);
 field("placeId").onchange = () => {
   if (field("placeId").value !== "add") return;
@@ -938,15 +1006,13 @@ $(".cancel", placeForm).onclick = () => $("#place").close();
 placeForm.onsubmit = async (event) => {
   event.preventDefault();
   const error = $(".error", placeForm), save = $(".primary", placeForm);
-  const name = placeForm.elements.namedItem("name").value.trim(), written = placeForm.elements.namedItem("coordinates").value.trim();
-  const m = /^(-?\d+(?:\.\d+)?)[,\s]+(-?\d+(?:\.\d+)?)$/.exec(written);
-  if (written && !m) return (error.textContent = "Coordinates look like 51.5007, -0.1246.");
+  const name = placeForm.elements.namedItem("name").value.trim();
+  if (!map || map.getZoom() < 14) return (error.textContent = "Zoom in on the place first, or search for it.");
   error.textContent = "";
   save.disabled = true;
   try {
-    const at = m ? { lat: Number(m[1]), lon: Number(m[2]), accuracy: 0 } : await position();
-    if (at.accuracy > 100) throw new Error("Your device only knows roughly where you are. Try again outside, or paste the coordinates.");
-    await changePlaces("POST", "places", { name, lat: at.lat, lon: at.lon });
+    const at = map.getCenter().wrap();
+    await changePlaces("POST", "places", { name, lat: at.lat, lon: at.lng });
     placeAdded?.(state.places.find((p) => p.name === name));
     $("#place").close();
   } catch (e) {

@@ -95,9 +95,15 @@ You can lock every new task, limit how far tasks can be put off, make the photo 
 
 A task keeps the lock, limit and strictness it was added with. Loosening the settings later only affects new tasks.
 
+## Points and streaks
+
+Each task has a size, from tiny (10 points) to huge (80). The model suggests one when it plans a task. Proof by photo or by being there is worth half as much again. A task done after its first due time is worth half, so putting it off costs points.
+
+A streak counts the days in a row on which you did something. A day with nothing due doesn't break it; a day you let something slip does. Repeating tasks show how many times in a row you've done them. Points stay when you delete a task, without a record of what it was.
+
 ## Checking in at a place
 
-Save places under Settings, from where you are or from coordinates. You need to be within 150 metres, plus up to 100 more when your device isn't sure where it is. The server keeps the places you save, and for each check-in only how far off you were. People you give a task to see the place's name, not where it is. A device can be made to lie about its location, so this keeps you honest rather than proving anything to others.
+Save places under Settings by moving a map under the pin, searching for an address, or using where you are. You need to be within 150 metres, plus up to 100 more when your device isn't sure where it is. The server keeps the places you save, and for each check-in only how far off you were. People you give a task to see the place's name, not where it is. A device can be made to lie about its location, so this keeps you honest rather than proving anything to others.
 
 ## Giving tasks to others
 
@@ -120,6 +126,8 @@ That shows a photo wasn't swapped or relabelled on the way. It isn't proof again
 ## Your data
 
 Everything is in `data/` (`DATA_DIR`): one SQLite file and a folder of photos. Back up the whole folder with the server stopped. Photos are shrunk on your device before they're sent, which also removes their location. Deleting a task deletes its photos. `push-keys.json` identifies the server to push services; without it, everyone has to turn reminders on again.
+
+Maps and address search come from OpenStreetMap, through your server, so it never sees your phone. It does see which areas the server asks for. Pictures of areas you've looked at are kept for 30 days in `map/`. `MAP_TILE_URL` and `MAP_SEARCH_URL` point the app elsewhere.
 
 Reminders travel through your browser's push service (Google, Mozilla, Apple or Microsoft), encrypted so that it can't read them.
 

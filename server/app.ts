@@ -8,6 +8,7 @@ import type { Checker } from "./checker.ts";
 import { identify, type AuthMode } from "./identity.ts";
 import { isPushEndpoint, type Notifier, type Push } from "./notify.ts";
 import { isSigned, SOURCES, type Signature, type Source } from "./signature.ts";
+import { MapUnavailable, type Maps } from "./map.ts";
 import { CheckInBody, metresBetween, notThere, PlaceBody, type Place } from "./place.ts";
 import { isTimeZone, REPEATS } from "./schedule.ts";
 import { SIZES } from "./stats.ts";
@@ -76,6 +77,8 @@ const FILES: Record<string, [path: string, type: string]> = {
   "/manifest.webmanifest": ["public/manifest.webmanifest", "application/manifest+json"],
   "/outbox.js": ["public/outbox.js", "text/javascript; charset=utf-8"],
   "/sw.js": ["public/sw.js", "text/javascript; charset=utf-8"],
+  "/leaflet.js": ["node_modules/leaflet/dist/leaflet.js", "text/javascript; charset=utf-8"],
+  "/leaflet.css": ["node_modules/leaflet/dist/leaflet.css", "text/css; charset=utf-8"],
   "/icon.svg": ["assets/icon.svg", "image/svg+xml"],
   "/icon-192.png": ["assets/icon-192.png", "image/png"],
   "/icon-512.png": ["assets/icon-512.png", "image/png"],
@@ -136,10 +139,11 @@ export interface AppOptions {
   vision: Vision;
   notifier: Notifier;
   push: Push;
+  maps: Maps;
   auth: AuthMode;
 }
 
-export function createApp({ store, checker, vision, notifier, push, auth }: AppOptions): Server {
+export function createApp({ store, checker, vision, notifier, push, maps, auth }: AppOptions): Server {
   const json = (res: ServerResponse, status: number, body: unknown) => {
     res.writeHead(status, { "content-type": "application/json", "cache-control": "no-store" }).end(JSON.stringify(body));
   };
@@ -310,6 +314,14 @@ export function createApp({ store, checker, vision, notifier, push, auth }: AppO
       return;
     }
 
+    if (first === "tiles" && method === "GET") {
+      const [z, x, y] = [id, action, sub].map((n) => (/^\d{1,6}$/.test(n ?? "") ? Number(n) : NaN)) as [number, number, number];
+      if (!(z <= 19 && x < 2 ** z && y < 2 ** z)) throw new HttpError(404, "Not found.");
+      const png = await maps.tile(z, x, y);
+      res.writeHead(200, { "content-type": "image/png", "cache-control": "private, max-age=604800" }).end(png);
+      return;
+    }
+
     switch (route) {
       case "GET tasks":
         break;
@@ -476,6 +488,11 @@ export function createApp({ store, checker, vision, notifier, push, auth }: AppO
         if (bytes && !mediaType) throw new HttpError(415, "That isn't a JPEG, PNG or WebP photo.");
         return json(res, 200, await vision.plan(description || "Do what the photo shows needs doing", timeZone, store.settings(me.id), store.places(me.id), bytes && mediaType ? { bytes, mediaType } : null));
       }
+      case "GET find": {
+        const query = new URL(req.url!, "http://localhost").searchParams.get("q")?.trim() ?? "";
+        if (!query || query.length > 200) throw new HttpError(400, "What should it look for?");
+        return json(res, 200, { found: await maps.find(query) });
+      }
       case "GET stats": {
         const timeZone = new URL(req.url!, "http://localhost").searchParams.get("timeZone");
         if (!isTimeZone(timeZone)) throw new HttpError(400, "Unknown time zone");
@@ -499,11 +516,11 @@ export function createApp({ store, checker, vision, notifier, push, auth }: AppO
     const path = (req.url ?? "/").split("?")[0]!;
     res.setHeader("x-content-type-options", "nosniff");
     res.setHeader("referrer-policy", "no-referrer");
-    res.setHeader("content-security-policy", "default-src 'self'; img-src 'self' blob:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
+    res.setHeader("content-security-policy", "default-src 'self'; img-src 'self' blob: data:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
 
     if (path.startsWith("/api/")) {
       api(req, res, path).catch((e: unknown) => {
-        const status = e instanceof HttpError ? e.status : e instanceof VisionUnavailable || e instanceof NoAnswer ? 503 : 500;
+        const status = e instanceof HttpError ? e.status : e instanceof VisionUnavailable || e instanceof NoAnswer || e instanceof MapUnavailable ? 503 : 500;
         if (status === 500) console.error(e);
         if (res.headersSent) return void res.destroy();
         // The rest of a refused upload is never read, so this connection can't be reused

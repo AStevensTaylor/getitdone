@@ -119,8 +119,11 @@
   <form method="dialog">
     <h2 id="place-title">Add a place</h2>
     <label>Name <input name="name" maxlength="60" required autocomplete="off" placeholder="Gym"></label>
-    <label>Coordinates <input name="coordinates" autocomplete="off" placeholder="51.5007, -0.1246"></label>
-    <p class="soft">Leave the coordinates empty to use where you are now, or paste them from a maps app.</p>
+    <div class="search"><input name="search" type="search" maxlength="200" autocomplete="off" aria-label="Find an address" placeholder="Find an address or postcode"><button type="button" id="find">Find</button></div>
+    <ul id="found"></ul>
+    <div class="mapbox"><div id="map"></div><svg id="pin" viewBox="0 0 24 32" aria-hidden="true"><path d="M12 0a12 12 0 0 0-12 12c0 9 12 20 12 20s12-11 12-20A12 12 0 0 0 12 0Z"/><circle cx="12" cy="12" r="4.5"/></svg></div>
+    <p class="soft">Move the map until the pin is on the place. Anywhere in the circle counts as there.</p>
+    <button type="button" id="here">Use where I am now</button>
     <p class="error" role="alert"></p>
     <div class="actions">
       <button type="button" class="cancel">Cancel</button>

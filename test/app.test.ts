@@ -16,7 +16,7 @@ async function app(t: TestContext, auth: AuthMode = "local") {
   const push = new FakePush();
   const notifier = new Notifier(store, push);
   const checker = new Checker(store, vision, notifier);
-  const server = createApp({ store, checker, vision, notifier, push, auth });
+  const server = createApp({ store, checker, vision, notifier, push, maps: { tile: async () => Buffer.from("png"), find: async (q) => [{ name: q, lat: 1, lon: 2 }] }, auth });
   await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
   t.after(async () => { server.closeAllConnections(); server.close(); await checker.run(); store.close(); });
   const port = (server.address() as AddressInfo).port;
@@ -475,4 +475,12 @@ test("a photo can go along with a description, or stand in for one", async (t) =
   assert.equal((await plan("x", Buffer.from("not a photo").toString("base64"))).status, 415);
   assert.equal((await plan("", JPEG.toString("base64"))).status, 200);
   assert.deepEqual(vision.calls.map((c) => c.hasBefore), [true]);
+});
+
+test("only real map tiles are passed on", async (t) => {
+  const { call } = await app(t);
+  assert.equal((await call("GET", "/api/tiles/2/3/3")).headers.get("content-type"), "image/png");
+  for (const bad of ["2/4/0", "20/0/0", "1/a/0", "1/0", "1/-1/0"]) assert.equal((await call("GET", `/api/tiles/${bad}`)).status, 404, bad);
+  assert.equal((await call("GET", "/api/find?q=gym")).data.found[0].name, "gym");
+  assert.equal((await call("GET", "/api/find")).status, 400);
 });
