@@ -25,6 +25,8 @@ export const Settings = z.object({
   partnerId: z.string().nullable().default(null),
   /** Whether that partner can also see, add, change and remove this person's own rewards. */
   partnerShop: z.boolean().default(false),
+  /** Whether that partner sees this person's tasks and progress, and has to agree before they're replaced: see partners.ts. */
+  partnerTrusted: z.boolean().default(false),
   /** A notification on Sunday evenings that the weekly review is ready. */
   weeklyReview: z.boolean().default(true),
 });

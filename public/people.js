@@ -18,8 +18,25 @@ export function applyPartner(view, op) {
   return true;
 }
 
-/** The cards for other people's tasks that this person only has a part in. */
-export function peopleCards({ el, change, when, person, me }) {
+/** What someone asks the partner they trust to agree to. */
+const askText = (ask, person) => ask.toId === ask.partnerId ? "asks to stop trusting you as their partner. You'd no longer see their tasks and progress."
+  : ask.toId ? `asks to have ${person(ask.toId)} as their partner instead of you.` : "asks to have no partner any more.";
+/** What a person's own request says, while it's waiting for an answer. */
+export const askedText = (ask, person) => `You've asked ${person(ask.partnerId)} ${ask.toId === ask.partnerId ? "to agree that you stop trusting them" : ask.toId ? `to agree to ${person(ask.toId)} as your partner` : "to agree to no longer be your partner"}. Until they do, nothing changes.`;
+
+/** One line about a task in a trusted partner's view of someone. */
+export function taskLine(t, when, repeats) {
+  const late = t.status === "open" && t.due && Date.parse(t.due) < Date.now();
+  const times = (n) => (n === 1 ? "once" : `${n} times`);
+  return [
+    t.status === "open" ? (t.due ? `${late ? "Overdue since" : "Due"} ${when(t.due)}` : "No due time") : `${{ done: "Done", missed: "Missed", skipped: "Skipped" }[t.status]} ${when(t.closedAt)}`,
+    t.repeat && repeats[t.repeat], t.status === "open" && t.locked && "locked", t.snoozed && `put off ${times(t.snoozed)}`,
+    t.steps.total && `${t.steps.done} of ${t.steps.total} steps`, t.status !== "missed" && t.status !== "skipped" && `${t.points} points`,
+  ].filter(Boolean).join(", ");
+}
+
+/** The cards for other people's tasks that this person only has a part in. `manage` makes a change that needs a connection. */
+export function peopleCards({ el, change, manage, see, when, person, me }) {
   const due = (task) => {
     const late = task.due && Date.parse(task.due) < Date.now();
     return el("span", { className: late ? "late" : "", textContent: task.due ? `Due ${when(task.due)}` : "No due time" });
@@ -35,6 +52,20 @@ export function peopleCards({ el, change, when, person, me }) {
         el("div", { className: "buttons" },
           task.unlockAsked && [button("Unlock it", () => answer("agree"), "primary"), button("Keep it locked", () => answer("decline"))],
           el("span", { className: "more" }, button("Step down", () => confirm(`Stop being the partner for "${task.title}"? Unlocking it will then take 24 hours.`) && change(task, "POST", `tasks/${task.id}/stepdown`), "quiet")),
+        ),
+      );
+    },
+    /** Someone who trusts this person as their partner, and what they ask, if anything. */
+    trusting({ id, ask }) {
+      const name = person(id);
+      return el("article", { className: "task" },
+        el("h3", { textContent: name }),
+        el("p", { className: "meta", textContent: "Trusts you as their partner" }),
+        ask && el("p", { textContent: `${name} ${askText(ask, person)}` }),
+        el("div", { className: "buttons" },
+          ask && [button("Agree", () => manage(`partners/${id}/agree`, { asked: ask.askedAt }), "primary"), button("Don't agree", () => manage(`partners/${id}/decline`, { asked: ask.askedAt }))],
+          button("See tasks and progress", () => see(id)),
+          el("span", { className: "more" }, button("Step down", () => confirm(`Stop being ${name}'s partner? You'll no longer see their tasks and progress. Tasks you're already the partner for stay with you.`) && manage(`partners/${id}/stepdown`), "quiet")),
         ),
       );
     },
@@ -54,7 +85,7 @@ export function peopleFields(form, el, current) {
 
   const repeats = () => Boolean(field("repeat").value);
   const rotation = () => (repeats() ? order : []);
-  const nameOf = (id) => (id === current().me ? "you" : current().people.find((p) => p.id === id)?.name ?? "someone");
+  const nameOf = (id) => (id === current().me ? "you" : [...current().people, ...(current().former ?? [])].find((p) => p.id === id)?.name ?? "someone");
 
   /** Bring the fields in line with the rest of the form. */
   function draw() {

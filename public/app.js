@@ -3,7 +3,7 @@
 // on top. Every change goes through the queue in outbox.js, online or not.
 
 import { setUpRewards } from "./rewards.js";
-import { applyPartner, peopleCards, peopleFields, turnText } from "/people.js";
+import { applyPartner, askedText, peopleCards, peopleFields, taskLine, turnText } from "/people.js";
 import { setUpCalendar } from "/calendar.js";
 import { setUpNow } from "/now.js";
 import { showReview } from "./review.js";
@@ -157,7 +157,7 @@ const rules = (s) => ({ locked: s?.lockNew ?? false, maxSnooze: s?.maxSnooze ?? 
 const persistNew = (s) => s?.persist === "all" || (s?.persist === "locked" && s.lockNew);
 
 /** What only some tasks have. See server/extras.ts. */
-const NO_EXTRAS = { persistent: false, partnerId: null, rotation: [], goal: null, minutes: null, startTime: null, tag: null, evidence: null };
+const NO_EXTRAS = { persistent: false, partnerId: null, rotation: [], goal: null, minutes: null, startTime: null, startDue: null, tag: null, evidence: null };
 
 function apply(view, op) {
   const [what, id, action, sub, last] = op.path.split("/");
@@ -195,14 +195,14 @@ function apply(view, op) {
   else if (action === "timer") applyTimer(task, op);
   else if (action === "prove") (applyProof(task, op), close("done"));
   else if (action === "skip") close("skipped");
-  else if (action === "snooze") Object.assign(task, { due: op.body.until, snoozed: (task.snoozed ?? 0) + 1 });
+  else if (action === "snooze") Object.assign(task, { due: op.body.until, snoozed: (task.snoozed ?? 0) + 1, startDue: startBase(task) });
   else if (action === "handback") leave();
   else if (action === "lock") Object.assign(task, { persistent: task.persistent || (!task.locked && view.settings?.persist === "locked"), locked: true, unlockAt: null, unlockAsked: null });
   else if (action === "unlock" && task.partnerId) task.unlockAsked ??= new Date(op.at).toISOString();
   else if (action === "unlock" && !task.unlockAt) Object.assign(task, { unlockAt: new Date(op.at + 24 * 3_600_000).toISOString(), unlockUnsent: true });
 }
 
-const person = (id) => (id === state.me ? "you" : (state.people.find((p) => p.id === id)?.name ?? "someone"));
+const person = (id) => (id === state.me ? "you" : ([...state.people, ...(state.former ?? [])].find((p) => p.id === id)?.name ?? "someone"));
 
 // ---- Dates ----
 
@@ -226,11 +226,13 @@ function opensFrom(due, startTime) {
   const at = (days) => new Date(end.getFullYear(), end.getMonth(), end.getDate() - days, hour, minute);
   return (at(0) < end ? at(0) : at(1)).toISOString();
 }
+/** The due time a task's start goes by: not one it was put off to. */
+const startBase = (task) => task.startDue ?? (task.snoozed ? task.firstDue : task.due);
 /** When a task can be done from after an edit. Putting it off doesn't move that. See edit() in server/store.ts. */
 function opensAfter(task, { due, repeat, startTime }) {
   if (task.due !== due || task.repeat !== repeat) return opensFrom(due, startTime);
   if ((task.startTime ?? null) === (startTime ?? null)) return task.opensAt;
-  const opens = opensFrom(task.snoozed ? task.firstDue : due, startTime);
+  const opens = opensFrom(startBase(task), startTime);
   // It may be waiting for the last run's due time, which only the server knows
   return repeat && task.opensAt && (!opens || opens < task.opensAt) ? task.opensAt : opens;
 }
@@ -257,7 +259,9 @@ function render() {
     else if (Date.parse(t.due) < startOfDay(1) && !tooEarly(t)) today.push(t);
     else later.push(t);
   }
-  const others = peopleCards({ el, change, when, person, me: state.me });
+  const others = peopleCards({ el, change, manage, see: (id) => void showPerson(id), when, person, me: state.me });
+  const asks = state.partnerAsks ?? [];
+  const trusting = (state.trustedBy ?? []).map((id) => ({ id, ask: asks.find((a) => a.userId === id) }));
   const group = (title, tasks, draw = card) => (tasks.length ? el("section", {}, el("h2", { textContent: title }), tasks.map(draw)) : null);
   $("#main").replaceChildren(
     ...[
@@ -267,7 +271,7 @@ function render() {
       group("Any time", anytime),
       group("Coming up", later),
       group("Given to others", view.given),
-      group("People counting on you", view.counting ?? [], others.partner),
+      group("People counting on you", [...trusting, ...(view.counting ?? [])], (x) => ("title" in x ? others.partner(x) : others.trusting(x))),
       group("Someone else's turn", view.turns ?? [], others.turn),
       group("Finished", view.closed, (t) => closedRow(t, expanded.has(t.id))),
     ].filter((n) => n !== null),
@@ -712,7 +716,7 @@ const syncStart = () => {
   const due = field("due").value, start = field("startTime");
   start.disabled = !due;
   // Put off, it still opens when it did
-  const from = due && editing?.snoozed && editing.due && due === localValue(new Date(editing.due)) ? editing.firstDue : due;
+  const from = due && editing?.due && due === localValue(new Date(editing.due)) ? startBase(editing) : due;
   const opens = from && opensFrom(new Date(from).toISOString(), start.value);
   $("#opens").hidden = !opens;
   if (opens) $("#opens").textContent = `It waits under "Coming up", and can be done from ${when(opens)}.${field("repeat").value ? " The same goes for each repeat." : ""}`;
@@ -949,12 +953,39 @@ $("#suggest").onclick = async () => {
 
 const settingsForm = $("#settings form");
 const setting = (name) => settingsForm.elements.namedItem(name);
-const showPartnerShop = () => ($("#partner-shop").hidden = !setting("partnerId").value);
-setting("partnerId").onchange = () => {
-  // They agreed to share it with the one before
-  setting("partnerShop").checked = false;
-  showPartnerShop();
+/** The partner as the form has it. */
+const partnerNow = () => {
+  const partnerId = setting("partnerId").value || null;
+  return { partnerId, partnerTrusted: partnerId !== null && setting("partnerTrusted").checked, partnerShop: partnerId !== null && setting("partnerShop").checked };
 };
+/** What the form had when it was opened. */
+let partnerWas = partnerNow();
+function showPartner() {
+  $("#partner-shop").hidden = !setting("partnerId").value;
+  const ask = state.partnerAsked;
+  $("#partner-asked").hidden = !ask;
+  if (ask) $("#partner-asked p").textContent = askedText(ask, person);
+}
+setting("partnerId").onchange = () => {
+  // They meant those for the one before
+  setting("partnerShop").checked = setting("partnerTrusted").checked = false;
+  showPartner();
+};
+$("#partner-asked button").onclick = async () => {
+  try {
+    await saveList("POST", `partners/${state.partnerAsked.partnerId}/withdraw`);
+    showPartner();
+  } catch (e) {
+    $(".error", settingsForm).textContent = e.message;
+  }
+};
+/** What a change of partner means, for the person to agree to first. Null: nothing to say. */
+function partnerWarning(want) {
+  const same = want.partnerId === partnerWas.partnerId;
+  if (partnerWas.partnerTrusted && !(same && want.partnerTrusted)) return `${person(partnerWas.partnerId)} has to agree to this, as you trust them. Until then they stay your partner. Ask now?`;
+  if (want.partnerTrusted && !(same && partnerWas.partnerTrusted)) return `Trust ${person(want.partnerId)}? They'll see your tasks and progress. You won't be able to change or remove them unless they agree.`;
+  return null;
+}
 $("#open-settings").onclick = () => {
   const people = state.people.filter((p) => p.id !== state.me);
   setting("partnerId").replaceChildren(new Option("Nobody", ""), ...people.map((p) => new Option(p.name, p.id)));
@@ -964,7 +995,8 @@ $("#open-settings").onclick = () => {
     if (typeof value === "boolean") setting(name).checked = value;
     else setting(name).value = value ?? "";
   }
-  showPartnerShop();
+  partnerWas = partnerNow();
+  showPartner();
   $(".error", settingsForm).textContent = "";
   showPlaceList();
   showTagList();
@@ -975,15 +1007,18 @@ $("#open-settings").onclick = () => {
 $(".cancel", settingsForm).onclick = () => $("#settings").close();
 settingsForm.onsubmit = async (event) => {
   event.preventDefault();
+  const want = partnerNow();
+  // Left out when it wasn't touched: the partner may have stepped down since
+  const touched = JSON.stringify(want) !== JSON.stringify(partnerWas);
+  const warning = touched && partnerWarning(want);
+  if (warning && !confirm(warning)) return;
   try {
     await api("PUT", "settings", {
       lockNew: setting("lockNew").checked,
       maxSnooze: setting("maxSnooze").value === "" ? null : Number(setting("maxSnooze").value),
       strictness: setting("strictness").value,
       cameraOnly: setting("cameraOnly").checked,
-      partnerId: setting("partnerId").value || null,
-      partnerShop: setting("partnerId").value !== "" && setting("partnerShop").checked,
-      shopWith: setting("partnerShop").checked ? setting("partnerId").value : null,
+      ...(touched ? { ...want, forPartner: want.partnerId } : {}),
       detail: setting("detail").value,
       photos: setting("photos").value,
       remindBefore: Number(setting("remindBefore").value),
@@ -1057,7 +1092,12 @@ async function openReview() {
     banner(e.offline ? "The weekly review needs a connection." : e.message);
   }
 }
-function showStats(s) {
+/** `them`: whose they are, with their tasks, when it's someone who trusts this person. */
+function showStats(s, them = null) {
+  $("#stats-title").textContent = them ? `${person(them.id)}'s progress` : "Progress";
+  $("#open-review").hidden = $("#stats .worth").hidden = Boolean(them);
+  const lines = (tasks) => tasks.map((t) => el("li", {}, el("b", { textContent: t.title }), el("span", { textContent: taskLine(t, when, REPEAT_TEXT) })));
+  $("#their-tasks").replaceChildren(...(them ? [["To do", them.open], ["Finished", them.closed]] : []).flatMap(([title, tasks]) => [el("h3", { textContent: title }), tasks.length ? el("ul", {}, lines(tasks)) : el("p", { className: "soft", textContent: "Nothing yet." })]));
   const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
   const number = (value, label) => el("div", {}, el("b", { textContent: value }), el("span", { textContent: label }));
   $("#stats .numbers").replaceChildren(
@@ -1096,6 +1136,15 @@ function showStats(s) {
 
 // ---- What now, and the calendar ----
 
+/** What a trusted partner sees of someone. */
+async function showPerson(id) {
+  try {
+    const { stats, open, closed } = await api("GET", `partners/${id}`);
+    showStats(stats, { id, open, closed });
+  } catch (e) {
+    banner(e.offline ? "That needs a connection." : e.message);
+  }
+}
 /** Go to a task's card. */
 function show(id) {
   const card = document.getElementById(`task-${id}`);
@@ -1140,6 +1189,20 @@ async function showAgents(agents = null) {
     el("button", {
       type: "button",
       className: "quiet",
+      textContent: "New token",
+      ariaLabel: `New token for ${a.name}`,
+      onclick: async () => {
+        if (!confirm(`Give "${a.name}" a new token? The one it has stops working.`)) return;
+        try {
+          showToken((await api("POST", `agents/${a.id}/token`)).token);
+        } catch (e) {
+          $(".error", settingsForm).textContent = e.message;
+        }
+      },
+    }),
+    el("button", {
+      type: "button",
+      className: "quiet",
       textContent: "Disconnect",
       ariaLabel: `Disconnect ${a.name}`,
       onclick: async () => {
@@ -1165,15 +1228,11 @@ $("#add-agent").onclick = () => {
 };
 agentForm.onsubmit = async (event) => {
   event.preventDefault();
-  const { as, token } = agentForm.elements;
+  const { as } = agentForm.elements;
   const connect = $(".primary", agentForm);
   connect.disabled = true;
   try {
-    token.value = (await api("POST", "agents", { name: agentForm.elements.namedItem("name").value, as: as.value })).token;
-    $("#agent-fields").hidden = connect.hidden = true;
-    $("#agent-token").hidden = false;
-    $(".cancel", agentForm).textContent = "Close";
-    token.select();
+    showToken((await api("POST", "agents", { name: agentForm.elements.namedItem("name").value, as: as.value })).token);
     void showAgents();
     void sync();
   } catch (e) {
@@ -1181,6 +1240,16 @@ agentForm.onsubmit = async (event) => {
   }
   connect.disabled = false;
 };
+/** Show a token, the only time it's known. */
+function showToken(token) {
+  $("#agent-fields").hidden = $(".primary", agentForm).hidden = true;
+  $("#agent-token").hidden = false;
+  $(".cancel", agentForm).textContent = "Close";
+  $(".error", agentForm).textContent = "";
+  if (!$("#agent").open) $("#agent").showModal();
+  agentForm.elements.token.value = token;
+  agentForm.elements.token.select();
+}
 $("#copy-token").onclick = async () => {
   await navigator.clipboard.writeText(agentForm.elements.token.value);
   $("#copy-token").textContent = "Copied";
@@ -1190,12 +1259,20 @@ $(".cancel", agentForm).onclick = () => $("#agent").close();
 // It isn't left in the page
 $("#agent").onclose = () => (agentForm.elements.token.value = "");
 
-async function changePlaces(method, path, body) {
+/** Make a change that needs a connection, and show the list it leaves. */
+async function saveList(method, path, body) {
   const next = await api(method, path, body);
   await Outbox.set("state", next);
   await load();
-  showPlaceList();
   render();
+}
+async function changePlaces(method, path, body) {
+  await saveList(method, path, body);
+  showPlaceList();
+}
+/** Answer someone who trusts this person, or step down. */
+function manage(path, body = {}) {
+  saveList("POST", path, body).catch((e) => banner(e.offline ? "That needs a connection." : e.message));
 }
 const placeForm = $("#place form");
 /** What to do with a place once it's been added. */

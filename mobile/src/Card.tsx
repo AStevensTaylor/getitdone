@@ -10,7 +10,7 @@ import { ProofButton, TimerButtons } from "./Proofs";
 import { Button, Page, s, T, Tick, useTheme } from "./ui";
 import { when } from "./when";
 
-const REPEATS = { daily: "every day", weekdays: "every weekday", weekly: "every week", fortnightly: "every two weeks", monthly: "every month" };
+export const REPEATS = { daily: "every day", weekdays: "every weekday", weekly: "every week", fortnightly: "every two weeks", monthly: "every month" };
 const SOURCES = { camera: "taken in the app", screenshot: "screenshot", existing: "existing photo" };
 const sourceOf = (p: Photo) => (p.source ? SOURCES[p.source] : "unknown source") + (p.verified ? ", verified phone" : "");
 

@@ -46,14 +46,16 @@ export interface Extras {
   goal: Goal | null;
   minutes: number | null;
   startTime: string | null;
+  /** The due time that its start is worked out from: the one that was picked, not one it was put off to. */
+  startDue: string | null;
   /** For proof "tag". */
   tag: Tag | null;
   evidence: Evidence | null;
 }
-export const NO_EXTRAS: Extras = { persistent: false, partnerId: null, rotation: [], goal: null, minutes: null, startTime: null, tag: null, evidence: null };
+export const NO_EXTRAS: Extras = { persistent: false, partnerId: null, rotation: [], goal: null, minutes: null, startTime: null, startDue: null, tag: null, evidence: null };
 
 /** `from` with the extras in `input` that aren't left out. */
 export function withExtras(from: Extras, input: Partial<{ [K in keyof Extras]: Extras[K] | undefined }>): Extras {
   const pick = <K extends keyof Extras>(k: K): Extras[K] => (input[k] === undefined ? from[k] : (input[k] as Extras[K]));
-  return { persistent: pick("persistent"), partnerId: pick("partnerId"), rotation: pick("rotation"), goal: pick("goal"), minutes: pick("minutes"), startTime: pick("startTime"), tag: pick("tag"), evidence: pick("evidence") };
+  return { persistent: pick("persistent"), partnerId: pick("partnerId"), rotation: pick("rotation"), goal: pick("goal"), minutes: pick("minutes"), startTime: pick("startTime"), startDue: pick("startDue"), tag: pick("tag"), evidence: pick("evidence") };
 }

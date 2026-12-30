@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import type { AddressInfo } from "node:net";
+import { randomUUID } from "node:crypto";
 import { request } from "node:http";
 import { test, type TestContext } from "node:test";
 import { createApp } from "../server/app.ts";
@@ -22,6 +23,7 @@ async function app(t: TestContext) {
     });
   return {
     store,
+    port,
     person: (name: string) => send({ host: "todo.example.ts.net", "x-getitdone": "1", "tailscale-user-login": `${name}@example.com`, "tailscale-user-name": name }),
     // From this machine, without going through Tailscale
     agent: (token: string, more = {}) => send({ authorization: `Bearer ${token}`, ...more }),
@@ -70,7 +72,7 @@ test("disconnecting an agent leaves nobody stuck", async (t) => {
   const me = (await alice("GET", "tasks")).data.me;
   const { data: own } = await alice("POST", "agents", { name: "Helper", as: "itself" });
   const helper = agent(own.token), due = new Date(Date.now() + 3_600_000).toISOString();
-  await alice("PUT", "settings", { partnerId: own.id, partnerShop: true, shopWith: own.id });
+  await alice("PUT", "settings", { partnerId: own.id, partnerShop: true, forPartner: own.id });
   await helper("POST", "tasks", input({ title: "Its own" }));
   await helper("POST", "tasks", input({ title: "Given to her", ownerId: me }));
   await alice("POST", "tasks", input({ title: "Given to it", ownerId: own.id, partnerId: null }));
@@ -78,8 +80,19 @@ test("disconnecting an agent leaves nobody stuck", async (t) => {
   await alice("POST", "tasks", input({ title: "Locked", partnerId: own.id }));
   const locked = (await alice("GET", "tasks")).data.open.find((x: any) => x.title === "Locked");
   await alice("POST", `tasks/${locked.id}/lock`);
-  await alice("POST", `tasks/${locked.id}/unlock`);
+  // Or disconnecting it would be a way round its say in that
+  assert.equal((await alice("DELETE", `agents/${own.id}`)).status, 409);
+  await helper("POST", `tasks/${locked.id}/stepdown`);
+  const reward = { id: randomUUID(), name: "A coffee", price: 10, every: null, forId: me };
+  await helper("POST", "rewards", reward);
+  await alice("POST", "tasks", input({ title: "Earn", size: "huge" }));
+  await alice("POST", `tasks/${(await alice("GET", "tasks")).data.open.find((x: any) => x.title === "Earn").id}/done`);
+  assert.equal((await alice("POST", "rewards/" + reward.id + "/buy", { id: randomUUID(), price: 10, timeZone: "Europe/London" })).data.balance, 70);
   await alice("DELETE", `agents/${own.id}`);
+  // It can't be picked any more, but is still known by name
+  const after = (await alice("GET", "tasks")).data;
+  assert.deepEqual([after.balance, after.people.length, after.former], [80, 1, [{ id: own.id, name: "Helper (disconnected)" }]]);
+  assert.equal((await alice("POST", "tasks", input({ ownerId: own.id }))).status, 400);
   const { open, given, settings, people } = (await alice("GET", "tasks")).data;
   assert.deepEqual(open.map((x: any) => x.title).sort(), ["Given to her", "Given to it", "In turns", "Locked"]);
   assert.equal(given.length, 0);
@@ -87,6 +100,38 @@ test("disconnecting an agent leaves nobody stuck", async (t) => {
   assert.deepEqual([settings.partnerId, settings.partnerShop, people.length], [null, false, 1]);
   assert.ok((await alice("POST", `tasks/${locked.id}/unlock`)).data.open.find((x: any) => x.id === locked.id).unlockAt);
   assert.equal(store.open(own.id).length, 0);
+});
+
+test("a request that was still coming in when its agent was disconnected does nothing", async (t) => {
+  const { person, store, port } = await app(t);
+  const alice = person("alice");
+  const { data: own } = await alice("POST", "agents", { name: "Helper", as: "itself" });
+  const body = JSON.stringify(input({ title: "Too late" }));
+  const status = new Promise<number>((done) => {
+    const req = request({ host: "127.0.0.1", port, method: "POST", path: "/api/tasks", headers: { authorization: `Bearer ${own.token}` }, agent: false }, (res) => done(res.resume().statusCode!));
+    req.write(body.slice(0, 10));
+    setTimeout(async () => {
+      await alice("DELETE", `agents/${own.id}`);
+      req.end(body.slice(10));
+    }, 100);
+  });
+  assert.equal(await status, 401);
+  assert.deepEqual(store.users().map((u) => u.name), ["alice"]);
+  await new Notifier(store, new FakePush()).trusted(own.id, store.users()[0]!.id);
+});
+
+test("only an agent of its own says where it is, and an empty token isn't one", async (t) => {
+  const { person, agent, store } = await app(t);
+  const alice = person("alice");
+  const me = (await alice("GET", "tasks")).data.me;
+  store.setTimeZone(me, "Europe/London");
+  const { data: mine } = await alice("POST", "agents", { name: "Script", as: "me" });
+  const { data: own } = await alice("POST", "agents", { name: "Helper", as: "itself" });
+  await agent(mine.token, { "x-time-zone": "Asia/Tokyo" })("GET", "tasks");
+  await agent(mine.token)("POST", "tasks", input({ timeZone: "Asia/Tokyo" }));
+  await agent(own.token, { "x-time-zone": "Asia/Tokyo" })("GET", "tasks");
+  assert.deepEqual([store.timeZone(me), store.timeZone(own.id)], ["Europe/London", "Asia/Tokyo"]);
+  assert.equal((await agent("", { "tailscale-user-login": "alice@example.com", host: "todo.example.ts.net" })("GET", "tasks")).status, 401);
 });
 
 test("the documentation names every route", () => {

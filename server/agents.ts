@@ -34,6 +34,7 @@ CREATE TABLE IF NOT EXISTS agents (
 export const AGENT_LOGIN = "agent:";
 const COLUMNS = "id, name, userId, ownerId, createdAt, usedAt";
 const hashOf = (token: string) => createHash("sha256").update(token).digest("hex");
+const newToken = () => `gid_${randomBytes(32).toString("base64url")}`;
 
 export class Agents {
   #db: DatabaseSync;
@@ -46,11 +47,18 @@ export class Agents {
 
   /** Connect one. The token is only known now: all that's kept is its hash. */
   add({ name, as }: AgentBody, ownerId: string): { id: string; token: string } {
-    const id = randomUUID(), token = `gid_${randomBytes(32).toString("base64url")}`;
+    const id = randomUUID(), token = newToken();
     if (as === "itself") this.#db.prepare("INSERT INTO users (id, login, name) VALUES (?, ?, ?)").run(id, AGENT_LOGIN + id, `${name} (agent)`);
     this.#db
       .prepare("INSERT INTO agents (id, hash, name, userId, ownerId, createdAt) VALUES (?, ?, ?, ?, ?, ?)")
       .run(id, hashOf(token), name, as === "itself" ? id : ownerId, ownerId, new Date(this.#now()).toISOString());
+    return { id, token };
+  }
+
+  /** A new token instead of the one it has, which stops working. */
+  renew(id: string): { id: string; token: string } {
+    const token = newToken();
+    this.#db.prepare("UPDATE agents SET hash = ? WHERE id = ?").run(hashOf(token), id);
     return { id, token };
   }
 

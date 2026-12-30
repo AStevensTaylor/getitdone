@@ -11,11 +11,12 @@ import { hourIn, nagDue, nagTimes } from "./nag.ts";
 import type { CheckIn, Place } from "./place.ts";
 import { daysAgo, review, reviewDay, type Ended, type PutOff, type Reason, type Review } from "./review.ts";
 import type { Signature, Source } from "./signature.ts";
+import { Partners, PARTNERS_SCHEMA } from "./partners.ts";
 import { nextTurn } from "./people.ts";
 import { dueBetween, graceMs, isTimeZone, nextDue, opensAt, type Repeat } from "./schedule.ts";
 import { pointsFor, summarise, type Result, type Size, type Stats } from "./stats.ts";
 import { Settings, type TaskRules } from "./settings.ts";
-import { Shop, SHOP_SCHEMA } from "./shop.ts";
+import { Shop, SHOP_SCHEMA, type Purchase } from "./shop.ts";
 
 /** The proofs that need the model or nothing. */
 export const PHOTO_PROOFS = ["none", "photo", "before_after"] as const;
@@ -217,6 +218,9 @@ const asTask = (row: unknown): Task => {
 };
 const newStep = ({ id, title, needsPhoto }: StepInput, fromPhoto = false): Step => ({ id: id ?? randomUUID(), title, needsPhoto, done: false, fromPhoto });
 
+/** The due time a task's start goes by. Those from before that was kept have only the first one, once put off. */
+const startBase = (t: Task): string | null => t.startDue ?? (t.snoozed ? t.firstDue : t.due);
+
 /** The steps after an edit. One that now asks for different proof starts again, as its old photo doesn't answer it. */
 function editSteps(old: Step[], edited: StepInput[]): Step[] {
   return edited.map((e) => {
@@ -234,6 +238,7 @@ export class Store {
   #inTx = false;
   readonly shop: Shop;
   readonly agents: Agents;
+  readonly partners: Partners;
 
   constructor(dir: string, now: () => number = Date.now) {
     this.#photoDir = join(dir, "photos");
@@ -243,6 +248,7 @@ export class Store {
     this.#db.exec(SCHEMA);
     this.#db.exec(SHOP_SCHEMA);
     this.#db.exec(AGENTS_SCHEMA);
+    this.#db.exec(PARTNERS_SCHEMA);
     // Databases from before tasks had steps
     this.#addColumn("tasks", "steps", "TEXT NOT NULL DEFAULT '[]'");
     this.#addColumn("photos", "stepId", "TEXT");
@@ -278,6 +284,7 @@ export class Store {
     this.#addColumn("tasks", "timerAt", "TEXT");
     this.#now = now;
     this.agents = new Agents(this.#db, now);
+    this.partners = new Partners(this.#db, now);
     this.shop = new Shop(this.#db, now, (userId, timeZone) => this.stats(userId, timeZone), (userId) => this.timeZone(userId));
     // Tasks closed before there were points
     for (const row of this.#db.prepare(`${SELECT_TASK} WHERE t.status <> 'open' AND t.ownerId IS NOT NULL AND t.id NOT IN (SELECT taskId FROM results)`).all()) this.#addResult(asTask(row));
@@ -364,6 +371,13 @@ export class Store {
     return this.#db.prepare("SELECT * FROM users ORDER BY name").all() as unknown as User[];
   }
 
+  /** Everyone's name, with agents that were disconnected apart: they're only known for what they did. */
+  names(): { people: Array<Pick<User, "id" | "name">>; former: Array<Pick<User, "id" | "name">> } {
+    const rows = this.#db.prepare("SELECT id, name, login LIKE ? || '%' AND id NOT IN (SELECT userId FROM agents) AS gone FROM users ORDER BY name").all(AGENT_LOGIN) as unknown as Array<{ id: string; name: string; gone: number }>;
+    const those = (gone: number) => rows.filter((r) => r.gone === gone).map(({ id, name }) => ({ id, name }));
+    return { people: those(0), former: those(1) };
+  }
+
   settings(userId: string): Settings {
     const row = this.#db.prepare("SELECT settings FROM users WHERE id = ?").get(userId) as { settings: string } | undefined;
     return Settings.parse(JSON.parse(row?.settings ?? "{}"));
@@ -388,38 +402,63 @@ export class Store {
   }
 
   /**
-   * Disconnect an agent. One that was a user of its own leaves nobody stuck: what it was to do goes back, what it gave
-   * others becomes theirs, and nobody has to wait for it to agree or take its turn.
+   * Why an agent can't be disconnected yet, or null. As someone's partner it has a say in what they do, and taking it
+   * away would be a way round that. Its token can be replaced at any time.
    */
-  removeAgent({ id, userId, ownerId, name }: Agent): void {
-    const own = userId !== ownerId;
+  whyKeepAgent({ userId, ownerId }: Agent): string | null {
+    if (userId === ownerId) return null;
+    if (this.partners.trustedBy(userId).length) return "Someone trusts this agent as their partner. It has to agree to a change, or step down, before it can be disconnected.";
+    if (this.partnered(userId).some((t) => t.locked)) return "This agent is the partner for a locked task. It has to unlock it or step down, or the task has to be finished, before it can be disconnected.";
+    return null;
+  }
+
+  /**
+   * Disconnect an agent. One that was a user of its own leaves nobody stuck: what it was to do goes back, what it gave
+   * others becomes theirs, nobody waits for its turn or for a reward from it. Returns what to tell people.
+   */
+  removeAgent({ id, userId, ownerId, name }: Agent): { back: Task[]; refunds: Purchase[] } {
+    const out = { back: [] as Task[], refunds: [] as Purchase[] };
+    const files: string[] = [];
     this.#tx(() => {
       this.agents.remove(id);
-      if (!own) return;
+      if (userId === ownerId) return;
       const open = this.#db.prepare(`${SELECT_TASK} WHERE t.status = 'open'`).all().map(asTask);
       for (const t of open) {
-        if (t.rotation.includes(userId)) this.leaveTurns(t.id, userId);
-        if (t.partnerId === userId) {
-          this.setExtras(t.id, { partnerId: null });
-          this.#db.prepare("UPDATE tasks SET unlockAsked = NULL WHERE id = ?").run(t.id);
-        }
-        const now = this.get(t.id)!;
-        if (now.creatorId === userId) this.#db.prepare("UPDATE tasks SET creatorId = ownerId WHERE id = ?").run(t.id);
-        else if (now.ownerId === userId) this.handBack(t.id);
+        if (t.partnerId === userId) this.setExtras(t.id, { partnerId: null });
+        const taking = t.rotation.includes(userId);
+        if (taking) this.leaveTurns(t.id, userId);
+        const { ownerId: now } = this.get(t.id)!;
+        // Photos stay between the two people they were taken for, and someone else starts from the beginning
+        if (now !== t.ownerId && now !== t.creatorId) files.push(...this.#startOver(t.id));
+        if (t.creatorId === userId && now !== userId) this.#db.prepare("UPDATE tasks SET creatorId = ownerId WHERE id = ?").run(t.id);
+        else if (t.creatorId === userId) files.push(...(this.#erase(t.id) ?? []));
+        else if (now === userId) this.handBack(t.id);
+        if (t.ownerId === userId && t.creatorId !== userId && !taking) out.back.push(this.get(t.id)!);
       }
+      this.#db.prepare("UPDATE tasks SET creatorId = ownerId WHERE creatorId = ?1 AND ownerId <> ?1").run(userId);
       for (const u of this.users()) {
         const settings = this.settings(u.id);
-        if (settings.partnerId === userId) this.saveSettings(u.id, { ...settings, partnerId: null, partnerShop: false });
+        if (settings.partnerId === userId) this.saveSettings(u.id, { ...settings, partnerId: null, partnerShop: false, partnerTrusted: false });
       }
+      this.partners.withdrawFor(userId);
       this.#db.prepare("DELETE FROM rewards WHERE ownerId = ?1 OR buyerId = ?1").run(userId);
+      out.refunds = this.shop.toGive(userId);
+      for (const p of out.refunds) this.shop.giveBack(p.id);
+      const mentioned = this.#db.prepare("SELECT 1 FROM tasks WHERE ownerId = ?1 OR creatorId = ?1 OR extras LIKE '%' || ?1 || '%' UNION ALL SELECT 1 FROM purchases WHERE userId = ?1 OR giverId = ?1").get(userId);
+      // What others did with it still says who it was
+      if (mentioned) this.#db.prepare("UPDATE users SET name = ? WHERE id = ?").run(`${name} (disconnected)`, userId);
+      else this.#db.prepare("DELETE FROM users WHERE id = ?").run(userId);
     });
-    if (!own) return;
-    // Its own tasks go with it
-    for (const t of this.open(userId)) this.remove(t.id);
-    const mentioned = this.#db.prepare("SELECT 1 FROM tasks WHERE ownerId = ?1 OR creatorId = ?1 OR extras LIKE '%' || ?1 || '%' UNION ALL SELECT 1 FROM purchases WHERE userId = ?1 OR giverId = ?1").get(userId);
-    // What others did with it still says who it was
-    if (mentioned) this.#db.prepare("UPDATE users SET name = ? WHERE id = ?").run(`${name} (disconnected)`, userId);
-    else this.#db.prepare("DELETE FROM users WHERE id = ?").run(userId);
+    this.#dropFiles(files);
+    return out;
+  }
+
+  /** Forget how far someone got with a task. Returns the photos whose files can go. */
+  #startOver(id: string): string[] {
+    const photos = this.#photosOf(id);
+    this.#db.prepare("DELETE FROM photos WHERE taskId = ?").run(id);
+    this.#saveSteps(id, this.get(id)!.steps.filter((s) => !s.fromPhoto).map((s) => ({ ...s, done: false })));
+    return photos;
   }
 
   places(userId: string): Place[] {
@@ -623,7 +662,7 @@ export class Store {
     const { id } = t;
     this.#db
       .prepare("INSERT INTO tasks (id, seriesId, title, notes, due, opensAt, proof, standard, createdAt, steps, ownerId, creatorId, locked, unlockAt, firstDue, maxSnooze, strictness, cameraOnly, place, size, extras) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
-      .run(id, t.seriesId, t.title, t.notes, t.due, t.opensAt, t.proof, t.standard, this.#iso(), JSON.stringify(t.steps), t.ownerId, t.creatorId, t.locked ? 1 : 0, t.unlockAt, t.due, t.maxSnooze, t.strictness, t.cameraOnly ? 1 : 0, t.place && JSON.stringify(t.place), t.size, JSON.stringify({ ...withExtras(NO_EXTRAS, t), startTime: t.due && t.startTime }));
+      .run(id, t.seriesId, t.title, t.notes, t.due, t.opensAt, t.proof, t.standard, this.#iso(), JSON.stringify(t.steps), t.ownerId, t.creatorId, t.locked ? 1 : 0, t.unlockAt, t.due, t.maxSnooze, t.strictness, t.cameraOnly ? 1 : 0, t.place && JSON.stringify(t.place), t.size, JSON.stringify({ ...withExtras(NO_EXTRAS, t), startTime: t.due && t.startTime, startDue: t.due }));
     this.#startNagging(id);
     return this.get(id)!;
   }
@@ -643,11 +682,12 @@ export class Store {
       }
       // Putting it off doesn't move its start: that's still worked out from when it was due before
       const sameDue = !newRhythm && task.due === input.due;
+      const startDue = sameDue ? startBase(task) : input.due;
       const opens = sameDue && task.startTime === startTime ? task.opensAt
-        : opensAt(sameDue && task.snoozed ? task.firstDue : input.due, startTime, this.#zoneOfSeries(seriesId) ?? input.timeZone, newRhythm ? null : this.#lastDue(seriesId));
+        : opensAt(startDue, startTime, this.#zoneOfSeries(seriesId) ?? input.timeZone, newRhythm ? null : this.#lastDue(seriesId));
       this.#db
         .prepare("UPDATE tasks SET seriesId = ?, title = ?, notes = ?, due = ?, opensAt = ?, proof = ?, standard = ?, steps = ?, ownerId = ?, reminded = reminded AND due IS ?, firstDue = coalesce(firstDue, ?), place = ?, size = ?, extras = ? WHERE id = ?")
-        .run(seriesId, input.title, input.notes, input.due, opens, input.proof, input.standard, JSON.stringify(input.steps ? editSteps(task.steps, input.steps) : task.steps), input.ownerId ?? task.ownerId, input.due, input.due, input.place ? JSON.stringify(input.place) : null, input.size ?? task.size, JSON.stringify({ ...withExtras(task, input), startTime: input.due && startTime }), id);
+        .run(seriesId, input.title, input.notes, input.due, opens, input.proof, input.standard, JSON.stringify(input.steps ? editSteps(task.steps, input.steps) : task.steps), input.ownerId ?? task.ownerId, input.due, input.due, input.place ? JSON.stringify(input.place) : null, input.size ?? task.size, JSON.stringify({ ...withExtras(task, input), startTime: input.due && startTime, startDue }), id);
       if (task.due !== input.due || (input.persistent && !task.persistent)) this.#startNagging(id);
       // Whoever has it now starts for themselves
       if (task.timerAt && (input.proof !== "timer" || (input.ownerId ?? task.ownerId) !== task.ownerId)) this.setTimer(id, null);
@@ -688,6 +728,8 @@ export class Store {
 
   /** Put an open task off, this time only: a repeating one keeps its rhythm. */
   snooze(id: string, until: string, by: string, reason: Reason | null = null, at = this.#now()): void {
+    const task = this.get(id);
+    if (task?.status === "open" && !task.startDue) this.setExtras(id, { startDue: startBase(task) });
     this.#db.prepare("UPDATE tasks SET due = ?, reminded = 0, snoozed = snoozed + 1 WHERE id = ? AND status = 'open'").run(until, id);
     this.#db.prepare("INSERT INTO snoozes (taskId, userId, reason, at) VALUES (?, ?, ?, ?)").run(id, by, reason, new Date(at).toISOString());
     this.#startNagging(id);
@@ -872,16 +914,27 @@ export class Store {
 
   /** Delete a task and its photos. Deleting the open occurrence of a repeating task ends the repeats. */
   remove(id: string): boolean {
-    const photos = this.#db.prepare("SELECT id FROM photos WHERE taskId = ?").all(id) as Array<{ id: string }>;
-    const removed = this.#tx(() => {
-      const task = this.get(id);
-      if (!task) return false;
-      this.#db.prepare("DELETE FROM tasks WHERE id = ?").run(id);
-      if (task.status === "open" && task.seriesId) this.#db.prepare("DELETE FROM series WHERE id = ?").run(task.seriesId);
-      return true;
-    });
-    if (removed) for (const p of photos) rmSync(this.#path(p.id), { force: true });
-    return removed;
+    const photos = this.#tx(() => this.#erase(id));
+    this.#dropFiles(photos ?? []);
+    return photos !== null;
+  }
+
+  /** Delete a task from the database. Its photos' files are left for the caller, once that's sure to have happened. */
+  #erase(id: string): string[] | null {
+    const task = this.get(id);
+    if (!task) return null;
+    const photos = this.#photosOf(id);
+    this.#db.prepare("DELETE FROM tasks WHERE id = ?").run(id);
+    if (task.status === "open" && task.seriesId) this.#db.prepare("DELETE FROM series WHERE id = ?").run(task.seriesId);
+    return photos;
+  }
+
+  #photosOf(taskId: string): string[] {
+    return this.#db.prepare("SELECT id FROM photos WHERE taskId = ?").all(taskId).map((p) => (p as { id: string }).id);
+  }
+
+  #dropFiles(photoIds: string[]): void {
+    for (const id of photoIds) rmSync(this.#path(id), { force: true });
   }
 
   #path(photoId: string): string {

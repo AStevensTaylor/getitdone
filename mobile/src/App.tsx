@@ -9,7 +9,7 @@ import { connect, dismissProblems, sendPhoto, sync, useData } from "./data";
 import { Editor } from "./Editor";
 import { Spot, useStarts, useWaitingShare } from "./Incoming";
 import { early, photoProof, time, type Task } from "./model";
-import { OthersTurnCard, PartnerCard } from "./People";
+import { OthersTurnCard, PartnerCard, TrustCard } from "./People";
 import { Now } from "./Now";
 import { Progress } from "./Progress";
 import { Rewards } from "./Rewards";
@@ -69,6 +69,7 @@ function Home({ onServer }: { onServer: () => void }) {
   const { view, state, waiting, offline, problems, error } = useData();
   const [page, setPage] = useState<"settings" | "progress" | "rewards" | "review" | "add" | "now" | "calendar" | null>(null);
   const [editing, setEditing] = useState<Task | null>(null);
+  const [seeing, setSeeing] = useState<string | null>(null);
   const [copying, setCopying] = useState<Task | null>(null);
   const [shot, setShot] = useState<{ task: Task; slot: string; title: string } | null>(null);
   const [refreshing, setRefreshing] = useState(false);
@@ -108,7 +109,7 @@ function Home({ onServer }: { onServer: () => void }) {
   useEffect(() => onReviewTapped(() => setPage("review")), []);
 
   const actions = useMemo<Actions>(() => ({ edit: setEditing, duplicate: setCopying, take: (task, slot, title) => setShot({ task, slot, title }) }), []);
-  const { open, given, closed, counting = [], turns = [] } = view!;
+  const { open, given, closed, counting = [], turns = [], trustedBy = [], partnerAsks = [] } = view!;
   const { starts, close, goTo, target, gone, dismiss } = useStarts({
     cameraOnly: state!.settings.cameraOnly,
     adding: page === "add",
@@ -181,7 +182,8 @@ function Home({ onServer }: { onServer: () => void }) {
             {tasks.map((t) => <Spot key={t.id} wanted={target?.taskId === t.id ? target.id : null} list={list} content={content}><Card task={t} actions={actions} /></Spot>)}
           </View>
         ))}
-        {counting.length > 0 && <T kind="heading">People counting on you</T>}
+        {(counting.length > 0 || trustedBy.length > 0) && <T kind="heading">People counting on you</T>}
+        {trustedBy.map((id) => <TrustCard key={id} id={id} ask={partnerAsks.find((a) => a.userId === id)} onSee={() => setSeeing(id)} />)}
         {counting.map((t) => <PartnerCard key={t.id} task={t} />)}
         {turns.length > 0 && <T kind="heading">Someone else's turn</T>}
         {turns.map((t) => <OthersTurnCard key={t.id} task={t} />)}
@@ -195,6 +197,7 @@ function Home({ onServer }: { onServer: () => void }) {
       </ScrollView>
       {page === "settings" && <Settings onClose={() => setPage(null)} onServer={onServer} />}
       {page === "progress" && <Progress onClose={() => setPage(null)} onReview={() => setPage("review")} />}
+      {seeing && <Progress of={seeing} onClose={() => setSeeing(null)} />}
       {page === "review" && <Review onClose={() => setPage(null)} />}
       {page === "rewards" && <Rewards onClose={() => setPage(null)} />}
       {page === "now" && <Now onClose={() => setPage(null)} onShow={show} />}

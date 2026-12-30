@@ -205,7 +205,15 @@ Pick a person under "For". They do the task; only you can change, lock or delete
 
 Pick a partner for a task, or for all new ones under Settings. It can't be someone who does the task or gave it. Once the task is locked, they're told if a repeating one is missed, or if any other is a day overdue. Unlocking it then needs their agreement instead of 24 hours. Until they answer it stays locked, though it can always be done, and you can withdraw the request.
 
-Partners see the title, due time, who it's for, whether it's locked and the points, under "People counting on you". They don't see notes, photos, steps or places. They can step down at any time, and unlocking takes 24 hours from then on. You can't change the partner of a locked task.
+Partners see the title, due time, who it's for, whether it's locked and the points, under "People counting on you". They don't see notes, photos, steps or places. They can step down at any time, and unlocking takes 24 hours from then on. You can't change the partner of a locked task, and picking someone else in Settings, or nobody, doesn't change it either.
+
+### Trusting a partner
+
+Tick "I trust this partner" under your partner in Settings, and they can see how you're doing: your points, streaks and last 30 days, your open tasks and the last 50 finished ones. That includes tasks other people gave you. They still don't see notes, photos, places or the names of steps.
+
+It also holds you to them. Changing or removing them, or stopping trusting them, then needs their agreement. Until they answer they stay your partner, and you can withdraw the request. There's no time limit and no other way out in the app, so pick someone who'll answer. They can step down whenever they like.
+
+An AI agent can be a trusted partner too: [connect one](docs/automation.md#an-agent-as-a-partner) as its own user. It can't be disconnected while someone trusts it, or while it's the partner for a locked task. Whoever holds its access token can agree in its name, so it only holds you to anything if that isn't you.
 
 ## Taking turns
 

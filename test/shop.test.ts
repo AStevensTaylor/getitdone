@@ -290,7 +290,7 @@ test("a partner sets up someone's shop with them, once they're let in", async (t
 
   // An older app sends back what was set for the last partner, or leaves it out. Neither lets the new one in
   for (const old of [{ partnerShop: true }, {}]) {
-    await alice.call("PUT", "settings", { partnerId: bob.id, partnerShop: true, shopWith: bob.id });
+    await alice.call("PUT", "settings", { partnerId: bob.id, partnerShop: true, forPartner: bob.id });
     assert.equal((await bob.shop()).managed.length, 1);
     await alice.call("PUT", "settings", { partnerId: carol.id, ...old });
     assert.deepEqual((await carol.shop()).managed, []);

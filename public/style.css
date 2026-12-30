@@ -75,6 +75,8 @@ dialog h2 { margin: 0 0 12px; font-size: 1.15rem; }
 #places { margin: 0; padding: 0; list-style: none; }
 #places li { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 #tags, #agents { margin: 0; padding: 0; list-style: none; }
+#agents li { flex-wrap: wrap; }
+#agents li span { flex: 1 1 180px; }
 #tags li, #agents li { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .timer { font-size: 1.3rem; font-weight: 600; font-variant-numeric: tabular-nums; }
 #plan-photo { display: flex; align-items: center; gap: 10px; }
@@ -94,6 +96,10 @@ dialog h2 { margin: 0 0 12px; font-size: 1.15rem; }
 .bars button:is(:hover, :focus-visible, .on) i { background: var(--ink); }
 #day { min-height: 1.45em; margin: 4px 0; }
 .ends { display: flex; justify-content: space-between; margin: 4px 0 12px; }
+#their-tasks ul { margin: 0; padding: 0; list-style: none; }
+#their-tasks li { padding: 8px 0; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
+#their-tasks b { display: block; }
+#their-tasks span { color: var(--soft); font-size: .9rem; }
 #stats table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
 #stats :is(td, th) { padding: 4px 0; text-align: right; }
 #stats :is(td, th):first-child { text-align: left; }

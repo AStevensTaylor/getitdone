@@ -4,6 +4,8 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { generateVAPIDKeys, sendNotification, WebPushError } from "web-push";
+import type { PartnerAsk } from "./partners.ts";
+import type { Purchase } from "./shop.ts";
 import type { Store, Subscription, Task } from "./store.ts";
 
 export interface Message {
@@ -83,6 +85,8 @@ export class Notifier {
 
   /** Tell someone something their phone can't work out for itself. The Android app has no push, so it reads this later. */
   async #inform(userId: string, message: Message): Promise<void> {
+    // An agent may have been disconnected meanwhile
+    if (!this.#store.user(userId)) return;
     this.#store.addNews(userId, message.title, message.body);
     await this.#tell(userId, message);
   }
@@ -160,6 +164,31 @@ export class Notifier {
   /** Someone lets their partner set up their shop. */
   async sharedShop(partnerId: string, by: string): Promise<void> {
     await this.#inform(partnerId, { title: "Rewards", body: `${this.#name(by)} lets you set up their rewards. They're on your Rewards page.`, tag: `shop-${by}` });
+  }
+
+  /** Someone trusts this person as their partner from now on. */
+  async trusted(partnerId: string, by: string): Promise<void> {
+    await this.#inform(partnerId, { title: "Accountability partner", body: `${this.#name(by)} trusts you as their partner. You can see their tasks and progress, and they can't change partners unless you agree.`, tag: `trust-${by}` });
+  }
+
+  async partnerAsked({ userId, partnerId, toId }: PartnerAsk): Promise<void> {
+    await this.#inform(partnerId, { title: "Accountability partner", body: `${this.#name(userId)} asks ${toId === partnerId ? "to stop trusting you as" : "for you to no longer be"} their partner. Nothing changes unless you agree.`, tag: `trust-${userId}` });
+  }
+
+  async partnerAnswered({ userId, partnerId }: PartnerAsk, agreed: boolean): Promise<void> {
+    await this.#inform(userId, { title: "Accountability partner", body: agreed ? `${this.#name(partnerId)} agreed to the change you asked for.` : `${this.#name(partnerId)} didn't agree, so they're still your partner.`, tag: "trust" });
+  }
+
+  async partnerLeft(userId: string, by: string): Promise<void> {
+    await this.#inform(userId, { title: "Accountability partner", body: `${this.#name(by)} is no longer your partner for new tasks.`, tag: "trust" });
+  }
+
+  /** What disconnecting an agent changed for others. */
+  async agentGone(name: string, { back, refunds }: { back: Task[]; refunds: Purchase[] }, by: string): Promise<void> {
+    await Promise.all([
+      ...back.filter((t) => t.ownerId !== by).map((t) => this.#inform(t.ownerId, { title: t.title, body: `${name} was disconnected, so this is yours again.`, tag: t.id })),
+      ...refunds.map((p) => this.#inform(p.userId, { title: p.name, body: `${name} was disconnected, so you have your ${p.price} points back.`, tag: p.id })),
+    ]);
   }
 
   /** A photo's result, for one that waited long enough that the person has probably put their phone away. */

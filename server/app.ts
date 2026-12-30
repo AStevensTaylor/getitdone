@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { pipeline } from "node:stream/promises";
 import { z } from "zod";
 import { Busy } from "./busy.ts";
-import { AgentBody } from "./agents.ts";
+import { AGENT_LOGIN, AgentBody } from "./agents.ts";
 import type { Checker } from "./checker.ts";
 import { ExtraInput, type Tag } from "./extras.ts";
 import { identify, type AuthMode } from "./identity.ts";
@@ -16,6 +16,7 @@ import { isSigned, isSignedProof, SOURCES, type Signature, type Source } from ".
 import { NotAttested, verifyDevice } from "./attestation.ts";
 import { MapUnavailable, type Maps } from "./map.ts";
 import { CheckInBody, metresBetween, notThere, PlaceBody, type Place } from "./place.ts";
+import { partnerChange, trustedView } from "./partners.ts";
 import { forPartner, forTurn, nextTurn, peopleFor, PeopleProblem } from "./people.ts";
 import { NowBody, whatNow } from "./now.ts";
 import { ReasonField } from "./review.ts";
@@ -205,10 +206,9 @@ export function createApp({ store, checker, vision, notifier, push, maps, auth, 
   const hideTag = (me: User, t: TaskView): Tag | null => t.tag && (t.creatorId === me.id ? t.tag : { id: "", name: t.tag.name });
 
   const list = (me: User) => {
-    const people = store.users().map(({ id, name }) => ({ id, name }));
     // Whoever gets a task learns the name of the place, but not where someone else's home is
     const withLimit = (t: TaskView) => ({ ...t, latestDue: store.latestDue(t), upcoming: store.upcoming(t), points: t.status === "done" ? store.pointsOf(t.id) : 0, run: t.seriesId ? store.runOf(t.seriesId, t.ownerId) : 0, place: t.place && (t.creatorId === me.id ? t.place : { id: t.place.id, name: t.place.name }), tag: hideTag(me, t) });
-    return { me: me.id, people, settings: store.settings(me.id), places: store.places(me.id), tags: store.tags(me.id), open: store.open(me.id).map(withLimit), given: store.given(me.id).map(withLimit), counting: store.partnered(me.id).map(forPartner), turns: store.othersTurns(me.id).map(forTurn), closed: store.closed(me.id, 50).map(withLimit), problem: checker.problem, balance: store.shop.balance(me.id), toGive: store.shop.toGive(me.id).length, news: store.news(me.id) };
+    return { me: me.id, ...store.names(), settings: store.settings(me.id), places: store.places(me.id), tags: store.tags(me.id), open: store.open(me.id).map(withLimit), given: store.given(me.id).map(withLimit), counting: store.partnered(me.id).map(forPartner), trustedBy: store.partners.trustedBy(me.id), partnerAsks: store.partners.waiting(me.id), partnerAsked: store.partners.asked(me.id), turns: store.othersTurns(me.id).map(forTurn), closed: store.closed(me.id, 50).map(withLimit), problem: checker.problem, balance: store.shop.balance(me.id), toGive: store.shop.toGive(me.id).length, news: store.news(me.id) };
   };
 
   /** Whether this person sets up someone else's shop with them. */
@@ -305,10 +305,21 @@ export function createApp({ store, checker, vision, notifier, push, maps, auth, 
   };
 
   const checkPerson = (id: string | undefined) => {
-    if (id !== undefined && !store.user(id)) throw new HttpError(400, "That person hasn't used the app yet.");
+    if (id === undefined) return;
+    if (!store.user(id)) throw new HttpError(400, "That person hasn't used the app yet.");
+    if (store.names().former.some((p) => p.id === id)) throw new HttpError(400, "That agent has been disconnected. Pick someone else.");
   };
 
   const checkPeople = (input: TaskInput) => [input.ownerId, input.partnerId ?? undefined, ...(input.rotation ?? [])].forEach(checkPerson);
+
+  /** Save someone's settings, and tell their partner what those let them do that they couldn't before. */
+  const setPartner = (userId: string, settings: Settings) => {
+    const before = store.settings(userId), { partnerId } = settings;
+    store.saveSettings(userId, settings);
+    const newly = (what: "partnerTrusted" | "partnerShop") => partnerId && settings[what] && !(before[what] && before.partnerId === partnerId);
+    if (newly("partnerTrusted")) void notifier.trusted(partnerId!, userId);
+    if (newly("partnerShop")) void notifier.sharedShop(partnerId!, userId);
+  };
 
   /** A task this person is the partner for, or its open run if that one has closed since. */
   const partnerTask = (me: User, id: string): Task => {
@@ -375,7 +386,7 @@ export function createApp({ store, checker, vision, notifier, push, maps, auth, 
     return { ...input, due: input.due === was.due ? run.due : input.due, ...(steps ? { steps } : {}) };
   };
 
-  async function breakDown(me: User, id: string): Promise<void> {
+  async function breakDown(me: User, commit: Commit, id: string): Promise<void> {
     const task = myTask(me, id);
     // Replacing the steps would be a way round what was asked for
     const fixed = task.locked || task.creatorId !== me.id;
@@ -387,13 +398,15 @@ export function createApp({ store, checker, vision, notifier, push, maps, auth, 
     let steps = await vision.breakDown(task, photo, task.steps.filter((s) => s.done).map((s) => s.title), store.settings(me.id));
     // They can't edit the task, so a photo step that doesn't work out would leave them stuck
     if (fixed) steps = steps.map((s) => ({ ...s, needsPhoto: false }));
-    if (!store.planSteps(id, steps, photo !== null)) throw new HttpError(409, "That task is already closed.");
+    commit(() => {
+      if (!store.planSteps(id, steps, photo !== null)) throw new HttpError(409, "That task is already closed.");
+    });
   }
 
   async function api(req: IncomingMessage, res: ServerResponse, path: string): Promise<void> {
     const method = req.method ?? "GET";
     // Whoever sends a token is who it says, whichever device it comes from. Pages elsewhere can't know one
-    const token = /^Bearer (.+)$/i.exec(req.headers.authorization ?? "")?.[1];
+    const token = /^Bearer\b(.*)$/i.exec(req.headers.authorization ?? "")?.[1];
     const agent = token === undefined ? null : store.agents.userOf(token.trim());
     if (token !== undefined && !agent) throw new HttpError(401, "This access token isn't valid. It may have been disconnected.");
     // Browsers won't let another site send this header, so a page elsewhere can't act on the app
@@ -410,12 +423,21 @@ export function createApp({ store, checker, vision, notifier, push, maps, auth, 
     if (by !== undefined && by !== me.id) throw new HttpError(401, "This change is from someone else.");
 
     const zone = req.headers["x-time-zone"];
-    if (isTimeZone(zone)) store.setTimeZone(me.id, zone);
+    // Where a script runs says nothing about where the person it acts for is
+    const moves = !agent || me.login.startsWith(AGENT_LOGIN);
+    if (moves && isTimeZone(zone)) store.setTimeZone(me.id, zone);
 
     // A device that never heard back sends the same change again
     const op = typeof req.headers["x-op"] === "string" && req.headers["x-op"].length <= 64 ? req.headers["x-op"] : null;
     if (op !== null && store.hasOp(op, me.id)) return json(res, 200, list(me));
-    const commit: Commit = (fn) => store.once(op, me.id, fn);
+    /** An agent may be disconnected, or get a new token, while its request is still coming in. */
+    const checkAgent = () => {
+      if (agent && store.agents.userOf(token!.trim()) !== agent) throw new HttpError(401, "This access token was disconnected.");
+    };
+    const commit: Commit = (fn) => store.once(op, me.id, () => {
+      checkAgent();
+      fn();
+    });
 
     const at = actionTime(req);
     const [, , first, id, action, sub, last] = path.split("/");
@@ -445,7 +467,7 @@ export function createApp({ store, checker, vision, notifier, push, maps, auth, 
         checkPeople(input);
         checkComplete(input);
         // An app from before it sent this with everything
-        if (!zone) store.setTimeZone(me.id, input.timeZone);
+        if (moves && !zone) store.setTimeZone(me.id, input.timeZone);
         commit(() => {
           if (input.id && store.get(input.id)) throw new HttpError(409, "That task has been added already.");
           void notifier.given(store.add({ ...input, ...peopleFor(input, me.id, null, store.settings(me.id).partnerId), place: findPlace(me, input), tag: findTag(me, input) }, me.id));
@@ -553,16 +575,46 @@ export function createApp({ store, checker, vision, notifier, push, maps, auth, 
         if (change.partnerId === me.id) throw new HttpError(400, "Your partner has to be someone else.");
         if (change.partnerId) checkPerson(settings.data.partnerId ?? undefined);
         commit(() => {
-          const before = store.settings(me.id);
-          const { partnerId } = settings.data;
-          // Letting one partner in says nothing about the next. An older app sends back what was set for the last one, so a
-          // new one is only let in by an app that names them
-          const partnerShop = settings.data.partnerShop && partnerId !== null && (partnerId === before.partnerId || change.shopWith === partnerId);
-          store.saveSettings(me.id, { ...settings.data, partnerShop });
-          if (partnerId && partnerShop && !(before.partnerShop && before.partnerId === partnerId)) void notifier.sharedShop(partnerId, me.id);
+          const { now, ask } = partnerChange(store.settings(me.id), settings.data, change.forPartner);
+          setPartner(me.id, { ...settings.data, ...now });
+          if (ask) {
+            const partnerId = now.partnerId!;
+            if (store.partners.ask({ userId: me.id, partnerId, toId: ask.partnerId, trusted: ask.partnerTrusted, shop: ask.partnerShop })) void notifier.partnerAsked(store.partners.asked(me.id)!);
+          }
         });
         break;
       }
+      case "GET partners/:id":
+        if (!store.partners.trustedBy(me.id).includes(id!)) throw new HttpError(404, "They don't share their tasks with you.");
+        return json(res, 200, trustedView(store, id!));
+      case "POST partners/:id/agree":
+      case "POST partners/:id/decline": {
+        const { asked } = await readJson(req, AnswerBody);
+        commit(() => {
+          const ask = store.partners.asked(id!);
+          if (ask?.partnerId !== me.id || ask.askedAt !== asked) throw new HttpError(409, "They're no longer asking for this.");
+          store.partners.withdraw(id!);
+          if (action === "agree") {
+            const was = store.settings(id!);
+            setPartner(id!, { ...was, partnerId: ask.toId, partnerTrusted: ask.trusted, partnerShop: ask.toId === me.id ? was.partnerShop : ask.shop });
+          }
+          void notifier.partnerAnswered(ask, action === "agree");
+        });
+        break;
+      }
+      case "POST partners/:id/withdraw":
+        commit(() => {
+          if (store.partners.asked(me.id)?.partnerId === id) store.partners.withdraw(me.id);
+        });
+        break;
+      case "POST partners/:id/stepdown":
+        commit(() => {
+          if (!store.partners.trustedBy(me.id).includes(id!)) throw new HttpError(409, "You aren't their partner any more.");
+          store.partners.withdraw(id!);
+          setPartner(id!, { ...store.settings(id!), partnerId: null, partnerTrusted: false, partnerShop: false });
+          void notifier.partnerLeft(id!, me.id);
+        });
+        break;
       case "POST tasks/:id/handback": {
         commit(() => {
           const task = myTask(me, openTask(me, id!, at).id);
@@ -673,7 +725,7 @@ export function createApp({ store, checker, vision, notifier, push, maps, auth, 
         await addPhoto(req, me, commit, id!, sub);
         break;
       case "POST tasks/:id/breakdown":
-        await breakDown(me, id!);
+        await breakDown(me, commit, id!);
         break;
       case "POST tasks/:id/steps": {
         if (last === "photo") {
@@ -710,6 +762,7 @@ export function createApp({ store, checker, vision, notifier, push, maps, auth, 
         if (!appCert) throw new HttpError(409, "This server isn't set up to verify phones.");
         if (!asked || asked.until < Date.now()) throw new HttpError(409, "That took too long. Try again.");
         try {
+          checkAgent();
           const key = verifyDevice(chain.map((c) => Buffer.from(c, "base64")), { challenge: asked.value, package: ANDROID_PACKAGE, appCert });
           store.addDevice(me.id, key);
           return json(res, 200, { level: key.level });
@@ -773,6 +826,7 @@ export function createApp({ store, checker, vision, notifier, push, maps, auth, 
         const input = await readJson(req, BuyBody);
         // The purchase's id stands for the change, so asking again after a lost answer never pays twice
         store.once(input.id, me.id, () => {
+          checkAgent();
           const item = id === SAVER.id ? { ...SAVER, ownerId: me.id, buyerId: me.id } : anyReward(me, id!);
           if (item.buyerId !== me.id) throw new HttpError(403, "This is for someone else to buy.");
           const why = store.shop.whyNot(me.id, item, input.price, input.timeZone);
@@ -814,14 +868,18 @@ export function createApp({ store, checker, vision, notifier, push, maps, auth, 
       }
       case "GET agents":
       case "POST agents":
+      case "POST agents/:id/token":
       case "DELETE agents/:id": {
         // Or one that was let in could let in more, and stay after it's disconnected
         if (agent) throw new HttpError(403, "Only a person can connect and disconnect agents, in the app.");
-        if (method === "POST") return json(res, 200, store.agents.add(await readJson(req, AgentBody), me.id));
-        if (method === "DELETE") {
-          const found = store.agents.get(id!);
+        if (route === "POST agents") return json(res, 200, store.agents.add(await readJson(req, AgentBody), me.id));
+        if (id) {
+          const found = store.agents.get(id);
           if (found?.ownerId !== me.id) throw new HttpError(404, "That agent is gone.");
-          store.removeAgent(found);
+          if (method === "POST") return json(res, 200, store.agents.renew(id));
+          const why = store.whyKeepAgent(found);
+          if (why) throw new HttpError(409, why);
+          void notifier.agentGone(found.name, store.removeAgent(found), me.id);
         }
         return json(res, 200, store.agents.list(me.id).map(({ id, name, userId, createdAt, usedAt }) => ({ id, name, as: userId === me.id ? "me" : "itself", createdAt, usedAt })));
       }

@@ -4,7 +4,7 @@ Everything the apps do goes through an HTTP API with JSON, so a script or an AI 
 
 ## Connecting
 
-In the web app, open Settings and choose "Connect an agent". Give it a name, pick who it is, and copy the access token. The token is shown once; the server only keeps its hash. "Disconnect" in the same place ends it straight away.
+In the web app, open Settings and choose "Connect an agent". Give it a name, pick who it is, and copy the access token. The token is shown once; the server only keeps its hash. "Disconnect" in the same place ends it.
 
 | | A user of its own | Acting as you |
 |---|---|---|
@@ -15,7 +15,9 @@ In the web app, open Settings and choose "Connect an agent". Give it a name, pic
 
 An agent can't connect or disconnect agents. Otherwise the same rules hold for it as for people: a locked task stays locked, and a photo has to pass its check.
 
-When you disconnect an agent that was its own user, its own list and rewards are deleted. Tasks it was given go back to whoever gave them, tasks it gave become the property of the people who have them, and it's taken out of turns and as a partner.
+When you disconnect an agent that was its own user, its own list and rewards are deleted. Tasks it was given go back to whoever gave them, tasks it gave become the property of the people who have them, it's taken out of turns and as a partner, and rewards bought from it that it hasn't given yet are refunded. It can't be disconnected while it's a [partner with a say](#an-agent-as-a-partner) in something.
+
+"New token" replaces the token and leaves everything else as it is. The old one stops working at once, so use it when a token is lost or got out.
 
 ### Reaching the server
 
@@ -30,7 +32,9 @@ Without a token, a program on your own device counts as you, as the web app does
 
 ### Keeping the token safe
 
-Whoever has the token and can reach the server is that user. Keep it in an environment variable or a secret store, not in a prompt, a repository or a command that ends up in your shell's history. Give an agent that reads things other people wrote, such as email or web pages, a user of its own, so that the worst a trick in them can do is limited to that user.
+Whoever has the token and can reach the server is that user. Keep it in an environment variable or a secret store, not in a prompt, a repository or a command that ends up in your shell's history. Give an agent that reads things other people wrote, such as email or web pages, a user of its own, so that a trick in them can't use its token to act as you.
+
+That alone doesn't fence it in. A program that can reach the server from your own device, or from the server itself, can leave the token out or set the sign-in headers, and be you. To limit an agent to its own user, run it on a device that isn't signed in to Tailscale as a person, such as one with a tag, and not on the server.
 
 ## Making requests
 
@@ -51,11 +55,11 @@ These headers are optional:
 
 | Header | |
 |---|---|
-| `X-Op` | An id you make up for a change, up to 64 characters. Sent again with the same one, it isn't made twice, so it's safe to retry. Use a UUID. |
+| `X-Op` | An id you make up for a change, up to 64 characters. Sent again with the same one, it isn't made twice, so it's safe to retry. Use a UUID. Requests that have their own answer ignore it. |
 | `X-At` | When it was really done, in milliseconds since 1970, if that was earlier. For work done offline. |
-| `X-Time-Zone` | Such as `Europe/London`. Reminders use it to stay quiet at night. |
+| `X-Time-Zone` | Such as `Europe/London`. Reminders use it to stay quiet at night. Ignored from an agent that acts as you, as where it runs isn't where you are. |
 
-There's nothing that calls you back. To follow what happens, ask for `GET tasks` every minute or so. Its `news` has what that user was told in the last 48 hours, such as being given a task, each with an `id` that goes up.
+There's nothing that calls you back. To follow what happens, ask for `GET tasks` every minute or so. Its `news` has what that user was told about other people in the last 48 hours, such as being given a task, each with an `id` that goes up. It holds the last 20, and leaves out reminders, timers and the weekly review.
 
 ## Tasks
 
@@ -64,10 +68,12 @@ There's nothing that calls you back. To follow what happens, ask for `GET tasks`
 | Field | |
 |---|---|
 | `me`, `people` | The user's own id, and everyone's `id` and `name` |
+| `former` | The same for agents that were disconnected. They can't be given anything |
 | `open` | Tasks to do, by due time |
 | `given` | Open tasks they gave to others |
 | `closed` | The last 50 that ended: `status` is `done`, `missed` or `skipped` |
 | `turns`, `counting` | Tasks where it's someone else's turn, and ones the user is the partner for |
+| `trustedBy`, `partnerAsks`, `partnerAsked` | Ids of people who trust the user as their partner, what those ask, and what the user asked their own. See [Partners](#partners) |
 | `settings`, `places`, `tags`, `balance`, `toGive`, `news` | What they've set and saved, points left to spend, rewards to hand over, and news |
 | `problem` | Why photos aren't being checked, or `null` |
 
@@ -166,6 +172,28 @@ These use the vision model, and answer with their own result instead of the list
 | `POST purchases/:id/used`, `POST purchases/:id/given` | Mark a purchase as used, or as handed over |
 | `POST purchases/:id/return` | Return it within 10 minutes: `{"timeZone": "Europe/London"}` |
 
+## Partners
+
+| Request | |
+|---|---|
+| `PUT settings` with `partnerId` | Pick the partner for new tasks. `partnerTrusted` lets them see your tasks and progress, and `partnerShop` lets them set up your rewards. Turning either on for a new partner, or trust on at all, only works with `forPartner` too, set to the same id |
+| `GET partners/:id` | What someone who trusts the user shows them: `stats` as in `GET stats`, and their `open` and `closed` tasks. Its own answer |
+| `POST partners/:id/agree`, `POST partners/:id/decline` | Answer what they ask: `{"asked": "..."}`, with the `askedAt` from `partnerAsks` |
+| `POST partners/:id/stepdown` | Stop being their partner. Locked tasks have their own `stepdown` |
+| `POST partners/:id/withdraw` | Take back what the user asked their own partner, whose id this is |
+
+Someone who trusts their partner can't change `partnerId` or turn `partnerTrusted` off by themselves. `PUT settings` saves the rest and turns that part into a question, which shows up in `partnerAsked` for them and `partnerAsks` for the partner. In it, `toId` is who they'd have instead: `null` for nobody, or the same partner if it's only the trust that would end.
+
+### An agent as a partner
+
+Connect it as a user of its own, and pick it as your partner in Settings. It can then:
+
+- watch `counting` for locked tasks with an `unlockAsked`, and agree or decline;
+- with your trust, read `GET partners/:id` to see how you're doing, and give you tasks or nudge you by any means it has;
+- answer `partnerAsks`, and so decide whether you can change partners.
+
+It can't be disconnected while someone trusts it or it's the partner for a locked task: it has to agree or step down first. But whoever holds its token can do that in its name. If it's meant to hold you to something, have someone else connect it and keep the token.
+
 ## Settings, places and people
 
 | Request | |
@@ -175,7 +203,7 @@ These use the vision model, and answer with their own result instead of the list
 | `GET find?q=...` | Look up an address. Its own answer |
 | `DELETE tags/:id` | Remove an NFC tag |
 
-These are there for the apps, and of no use to an agent: `POST tags`, `POST challenge`, `POST device`, `GET push`, `POST push` and `DELETE push`. `GET agents`, `POST agents` and `DELETE agents/:id` are what Settings uses to connect agents, and refuse a token.
+These are there for the apps, and of no use to an agent: `POST tags`, `POST challenge`, `POST device`, `GET push`, `POST push` and `DELETE push`. `GET agents`, `POST agents`, `POST agents/:id/token` and `DELETE agents/:id` are what Settings uses to connect agents, and refuse a token.
 
 ## Telling an AI agent
 

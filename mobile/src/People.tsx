@@ -1,8 +1,9 @@
 // Accountability partners and taking turns: what's shown about them, and their fields in the editor.
 
+import { useState } from "react";
 import { Alert, View } from "react-native";
-import { change, personName, useData } from "./data";
-import type { OthersTurn, PartnerTask, Task, TaskBody } from "./model";
+import { api, change, personName, setState, useData } from "./data";
+import type { OthersTurn, PartnerAsk, PartnerTask, State, Task, TaskBody } from "./model";
 import { Button, Choice, s, T, Tick, useTheme } from "./ui";
 import { when } from "./when";
 
@@ -45,6 +46,46 @@ export function PartnerCard({ task }: { task: PartnerTask }) {
         </View>
       )}
       <View style={[s.row, { justifyContent: "flex-end" }]}><Button kind="quiet" label="Step down" onPress={stepDown} /></View>
+    </View>
+  );
+}
+
+/** What a person's own request says, while it's waiting for an answer. */
+export const askedText = (ask: PartnerAsk) => `You've asked ${personName(ask.partnerId)} ${ask.toId === ask.partnerId ? "to agree that you stop trusting them" : ask.toId ? `to agree to ${personName(ask.toId)} as your partner` : "to agree to no longer be your partner"}. Until they do, nothing changes.`;
+
+/** Someone who trusts this person as their partner, and what they ask, if anything. */
+export function TrustCard({ id, ask, onSee }: { id: string; ask: PartnerAsk | undefined; onSee: () => void }) {
+  const c = useTheme();
+  const name = personName(id);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const post = async (action: string) => {
+    setBusy(true);
+    setError("");
+    try {
+      setState(await api<State>("POST", `partners/${id}/${action}`, { asked: ask?.askedAt }));
+    } catch (e) {
+      setError((e as Error).message);
+    }
+    setBusy(false);
+  };
+  const stepDown = () => Alert.alert("Step down?", `You'll no longer see ${name}'s tasks and progress. Tasks you're already the partner for stay with you.`, [{ text: "Cancel", style: "cancel" }, { text: "Step down", onPress: () => void post("stepdown") }]);
+  return (
+    <View style={[s.card, { backgroundColor: c.card, borderColor: c.line }]}>
+      <T kind="name">{name}</T>
+      <T kind="soft">Trusts you as their partner</T>
+      {ask && <T>{`${name} ${ask.toId === ask.partnerId ? "asks to stop trusting you as their partner. You'd no longer see their tasks and progress." : ask.toId ? `asks to have ${personName(ask.toId)} as their partner instead of you.` : "asks to have no partner any more."}`}</T>}
+      {!!error && <T kind="error">{error}</T>}
+      {ask && (
+        <View style={s.row}>
+          <Button kind="primary" label="Agree" disabled={busy} onPress={() => void post("agree")} />
+          <Button label="Don't agree" disabled={busy} onPress={() => void post("decline")} />
+        </View>
+      )}
+      <View style={s.row}>
+        <Button label="See tasks and progress" onPress={onSee} />
+        <Button kind="quiet" label="Step down" disabled={busy} onPress={stepDown} />
+      </View>
     </View>
   );
 }

@@ -199,7 +199,8 @@
   <div class="bars"></div>
   <div class="ends soft"><span></span><span>Today</span></div>
   <details><summary>Show as a table</summary><table><thead><tr><th>Day</th><th>Done</th><th>Points</th></tr></thead><tbody></tbody></table></details>
-  <p class="soft">Proving a task, with a photo for example, is worth half as much again. After its first due time, a task is worth half.</p>
+  <p class="soft worth">Proving a task, with a photo for example, is worth half as much again. After its first due time, a task is worth half.</p>
+  <div id="their-tasks"></div>
   <div class="actions"><button type="button" id="open-review">Weekly review</button><button type="button" class="cancel">Close</button></div>
 </dialog>
 
@@ -281,7 +282,7 @@
     </div>
     <div id="agent-token" hidden>
       <label>Access token <input name="token" readonly></label>
-      <p class="soft">Copy it now, as it can't be shown again. Anyone who has it and can reach your server can use it, until you disconnect the agent.</p>
+      <p class="soft">Copy it now, as it can't be shown again. Anyone who has it and can reach your server can use it, until you disconnect the agent or give it a new token.</p>
       <button type="button" id="copy-token">Copy</button>
     </div>
     <p class="error" role="alert"></p>
@@ -340,8 +341,14 @@
       <label class="choice"><input type="checkbox" name="cameraOnly"> <span>Only accept photos taken in the app</span></label>
       <label id="usual-partner">Accountability partner <select name="partnerId"></select></label>
       <div id="partner-shop">
+        <label class="choice"><input type="checkbox" name="partnerTrusted"> <span>I trust this partner</span></label>
+        <p class="soft">They see your tasks and progress. You can only change or remove them, or stop trusting them, if they agree.</p>
         <label class="choice"><input type="checkbox" name="partnerShop"> <span>Let them set up my rewards too</span></label>
         <p class="soft">They can see, add, change and remove your own rewards, and you're told when they do.</p>
+      </div>
+      <div id="partner-asked" hidden>
+        <p></p>
+        <button type="button">Keep it as it is</button>
       </div>
     </fieldset>
     <fieldset>

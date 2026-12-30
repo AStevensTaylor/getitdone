@@ -28,6 +28,8 @@ export interface ExtraInput {
 export interface Tag { id: string; name: string }
 export interface Extras extends ExtraInput {
   tag: Tag | null; evidence: { text: string; verified: boolean; at: string } | null;
+  /** The due time its start goes by. Older servers leave it out. */
+  startDue?: string | null;
 }
 export const NO_EXTRAS: Extras = { persistent: false, partnerId: null, rotation: [], goal: null, minutes: null, startTime: null, tag: null, evidence: null };
 export interface Task extends Extras {
@@ -45,8 +47,12 @@ export interface Settings {
   lockNew: boolean; maxSnooze: number | null; strictness: string; cameraOnly: boolean; detail: string; photos: string; remindBefore: number;
   persist: "none" | "locked" | "all"; partnerId: string | null; weeklyReview: boolean;
   /** Older servers leave it out. */
-  partnerShop?: boolean;
+  partnerShop?: boolean; partnerTrusted?: boolean;
 }
+/** What someone asks the partner they trust to agree to: another partner, nobody, or the same one without the trust. */
+export interface PartnerAsk { userId: string; partnerId: string; toId: string | null; trusted: boolean; askedAt: string }
+/** A task as a trusted partner sees it. */
+export interface TrustedTask extends Pick<Task, "id" | "title" | "due" | "repeat" | "locked" | "snoozed" | "status" | "closedAt" | "points"> { steps: { done: number; total: number } }
 /** Someone else's task that this person is the partner for. */
 export interface PartnerTask extends Pick<Task, "id" | "title" | "due" | "ownerId" | "creatorId" | "locked" | "points"> { unlockAsked: string | null }
 /** A task this person takes turns at, when it's someone else's turn. */
@@ -54,6 +60,10 @@ export type OthersTurn = Pick<Task, "id" | "title" | "due" | "ownerId" | "rotati
 export interface State {
   /** Not there in a list kept from before the server sent them. */
   counting?: PartnerTask[]; turns?: OthersTurn[]; news?: Array<{ id: number; title: string; body: string }>;
+  /** Who trusts this person as their partner, what they ask, and what this person asked their own. */
+  trustedBy?: string[]; partnerAsks?: PartnerAsk[]; partnerAsked?: PartnerAsk | null;
+  /** Agents that were disconnected. Only their names are still of use. */
+  former?: Array<{ id: string; name: string }>;
   me: string; people: Array<{ id: string; name: string }>; settings: Settings; places: Place[]; tags?: Tag[];
   open: Task[]; given: Task[]; closed: Task[]; problem: string | null;
   /** Points left to spend, and how many rewards others are waiting for. Older servers leave them out. */
@@ -136,18 +146,20 @@ function apply(view: State, op: Op): void {
     task.evidence = { text: provenBy(task, (op.body as { value: string }).value), verified: false, at: new Date(op.at).toISOString() };
     close("done");
   } else if (action === "skip") close("skipped");
-  else if (action === "snooze") Object.assign(task, { due: (op.body as { until: string }).until, snoozed: task.snoozed + 1 });
+  else if (action === "snooze") Object.assign(task, { due: (op.body as { until: string }).until, snoozed: task.snoozed + 1, startDue: startBase(task) });
   else if (action === "handback") leave();
   else if (action === "lock") Object.assign(task, { persistent: task.persistent || (!task.locked && view.settings.persist === "locked"), locked: true, unlockAt: null, unlockAsked: null });
   else if (action === "unlock" && task.partnerId) task.unlockAsked ??= new Date(op.at).toISOString();
   else if (action === "unlock") task.unlockAt ??= new Date(op.at + 24 * 3_600_000).toISOString();
 }
 
+/** The due time a task's start goes by: not one it was put off to. */
+export const startBase = (t: Pick<Task, "due" | "firstDue" | "snoozed" | "startDue">) => t.startDue ?? (t.snoozed ? t.firstDue : t.due);
 /** When a task can be done from after an edit. Putting it off doesn't move that. See edit() in server/store.ts. */
-export function opensAfter(task: Pick<Task, "due" | "firstDue" | "repeat" | "snoozed" | "startTime" | "opensAt">, { due, repeat, startTime }: Pick<Task, "due" | "repeat" | "startTime">): string | null {
+export function opensAfter(task: Pick<Task, "due" | "firstDue" | "repeat" | "snoozed" | "startTime" | "startDue" | "opensAt">, { due, repeat, startTime }: Pick<Task, "due" | "repeat" | "startTime">): string | null {
   if (task.due !== due || task.repeat !== repeat) return opensFrom(due, startTime);
   if ((task.startTime ?? null) === (startTime ?? null)) return task.opensAt;
-  const opens = opensFrom(task.snoozed ? task.firstDue : due, startTime);
+  const opens = opensFrom(startBase(task), startTime);
   // It may be waiting for the last run's due time, which only the server knows
   return repeat && task.opensAt && (!opens || opens < task.opensAt) ? task.opensAt : opens;
 }

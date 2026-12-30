@@ -1,7 +1,8 @@
 import { useState } from "react";
-import { View } from "react-native";
-import { api, setState, useData, verification } from "./data";
+import { Alert, View } from "react-native";
+import { api, personName, setState, useData, verification } from "./data";
 import type { Settings as Values, State } from "./model";
+import { askedText } from "./People";
 import { setPhoneCalendar, usePhoneCalendar } from "./phone-calendar";
 import { AddPlace } from "./Places";
 import { TagList } from "./Proofs";
@@ -27,13 +28,25 @@ export function Settings({ onClose, onServer }: { onClose: () => void; onServer:
     }
     setBusy(false);
   };
+  const [was] = useState(v);
+  /** Send what's set. The partner only when it was touched, as they may have stepped down since. */
+  const save = () => work(async () => {
+    const { partnerId, partnerTrusted, partnerShop, ...rest } = v;
+    const touched = partnerId !== was.partnerId || partnerTrusted !== was.partnerTrusted || partnerShop !== was.partnerShop;
+    const same = partnerId === was.partnerId;
+    const ask = was.partnerTrusted && !(same && partnerTrusted) ? ["Ask your partner?", `${personName(was.partnerId!)} has to agree to this, as you trust them. Until then they stay your partner.`, "Ask"] as const
+      : partnerTrusted && !(same && was.partnerTrusted) ? [`Trust ${personName(partnerId!)}?`, "They'll see your tasks and progress. You won't be able to change or remove them unless they agree.", "Trust"] as const : null;
+    if (ask && !(await new Promise<boolean>((done) => Alert.alert(ask[0], ask[1], [{ text: "Cancel", style: "cancel", onPress: () => done(false) }, { text: ask[2], onPress: () => done(true) }], { onDismiss: () => done(false) })))) return;
+    setState(await api<State>("PUT", "settings", touched ? { ...v, forPartner: partnerId } : rest));
+    onClose();
+  });
   const update = useUpdate();
   const [checked, setChecked] = useState(false);
   const phoneCalendar = usePhoneCalendar();
   const { ok, why } = verification();
   if (adding) return <AddPlace onClose={() => setAdding(false)} />;
   return (
-    <Page title="Settings" onClose={onClose} footer={<Button kind="primary" label="Save" busy={busy} onPress={() => void work(async () => { setState(await api<State>("PUT", "settings", { ...v, shopWith: v.partnerShop ? v.partnerId : null })); onClose(); })} />}>
+    <Page title="Settings" onClose={onClose} footer={<Button kind="primary" label="Save" busy={busy} onPress={() => void save()} />}>
       <T kind="heading" style={{ marginTop: 0 }}>New tasks</T>
       <T kind="soft">Tasks you've already added keep the rules they were added with, so changing these isn't a way out.</T>
       <Tick label="Lock every task when I add it" checked={v.lockNew} onChange={(lockNew) => set({ lockNew })} />
@@ -41,7 +54,19 @@ export function Settings({ onClose, onServer }: { onClose: () => void; onServer:
       <Choice<number | null> label="Tasks can be put off" value={v.maxSnooze} onChange={(maxSnooze) => set({ maxSnooze })} options={[[0, "Not at all"], [1, "1 hour"], [3, "3 hours"], [24, "1 day"], [72, "3 days"], [168, "1 week"], [null, "As long as I like"]]} />
       <Choice<Values["persist"]> label="Keep reminding me until it's done" value={v.persist} onChange={(persist) => set({ persist })} options={[["none", "Only when I say so"], ["locked", "For locked tasks"], ["all", "For every task"]]} />
       <Choice label="Photo checks" value={v.strictness} onChange={(strictness) => set({ strictness })} options={[["lenient", "Lenient"], ["normal", "Normal"], ["strict", "Strict"]]} />
-      {state!.people.length > 1 && <Choice<string | null> label="Accountability partner" value={v.partnerId ?? null} onChange={(partnerId) => set({ partnerId, ...(partnerId === v.partnerId ? {} : { partnerShop: false }) })} options={[[null, "Nobody"], ...state!.people.filter((p) => p.id !== state!.me).map((p) => [p.id, p.name] as const)]} />}
+      {state!.people.length > 1 && <Choice<string | null> label="Accountability partner" value={v.partnerId ?? null} onChange={(partnerId) => set({ partnerId, ...(partnerId === v.partnerId ? {} : { partnerShop: false, partnerTrusted: v.partnerTrusted === undefined ? undefined : false }) })} options={[[null, "Nobody"], ...state!.people.filter((p) => p.id !== state!.me).map((p) => [p.id, p.name] as const)]} />}
+      {v.partnerId && v.partnerTrusted !== undefined && (
+        <>
+          <Tick label="I trust this partner" checked={v.partnerTrusted} onChange={(partnerTrusted) => set({ partnerTrusted })} />
+          <T kind="soft">They see your tasks and progress. You can only change or remove them, or stop trusting them, if they agree.</T>
+        </>
+      )}
+      {state!.partnerAsked && (
+        <View style={{ marginVertical: 8 }}>
+          <T>{askedText(state!.partnerAsked)}</T>
+          <View style={{ alignItems: "flex-start" }}><Button label="Keep it as it is" disabled={busy} onPress={() => void work(async () => setState(await api<State>("POST", `partners/${state!.partnerAsked!.partnerId}/withdraw`)))} /></View>
+        </View>
+      )}
       {v.partnerId && v.partnerShop !== undefined && (
         <>
           <Tick label="Let them set up my rewards too" checked={v.partnerShop} onChange={(partnerShop) => set({ partnerShop })} />
