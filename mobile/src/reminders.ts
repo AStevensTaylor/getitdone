@@ -31,7 +31,7 @@ let set: Map<string, string> | null = null;
 /** Set the reminders for what's on the list now. */
 export async function remind(state: State): Promise<void> {
   const ahead = state.settings.remindBefore * 60_000;
-  // Modules/device-key's ReminderReceiver relies on the task's id coming before the @
+  // modules/device-key's ReminderReceiver relies on the task's id coming before the @
   const all = state.open.flatMap((t) => timesOf(t, ahead).map((at) => ({ id: `${t.id}@${at}`, title: t.title, body: describe(at - Date.parse(t.due!)), at })));
   await clearOld(new Set(all.map((w) => w.id)));
 
@@ -45,32 +45,31 @@ export async function remind(state: State): Promise<void> {
     await Notifications.cancelAllScheduledNotificationsAsync();
     set = new Map();
   }
-  const keep = new Set(wanted.map((w) => w.id));
-  if (weekly) keep.add(REVIEW);
-  for (const id of [...set.keys()].filter((id) => !keep.has(id))) {
-    await Notifications.cancelScheduledNotificationAsync(id);
-    set.delete(id);
-  }
-  // Only what's new, as this runs often
-  for (const w of wanted) {
-    const text = JSON.stringify([w.title, w.body]);
-    if (set.get(w.id) === text) continue;
-    await Notifications.scheduleNotificationAsync({
-      identifier: w.id,
-      content: { title: w.title, body: w.body },
-      trigger: { type: Notifications.SchedulableTriggerInputTypes.DATE, date: w.at, channelId: CHANNEL },
-    });
-    set.set(w.id, text);
-  }
-  if (weekly && !set.has(REVIEW)) {
+  const before = set;
+  // Not known again until all of it has worked
+  set = null;
+  const next = new Map(wanted.map((w) => [w.id, JSON.stringify([w.title, w.body])]));
+  if (weekly) next.set(REVIEW, "");
+  // All at once, as the app may be closed any moment, and only what's new, as this runs often
+  await Promise.all([...before.keys()].filter((id) => !next.has(id)).map((id) => Notifications.cancelScheduledNotificationAsync(id)));
+  await Promise.all(
+    wanted.filter((w) => before.get(w.id) !== next.get(w.id)).map((w) =>
+      Notifications.scheduleNotificationAsync({
+        identifier: w.id,
+        content: { title: w.title, body: w.body },
+        trigger: { type: Notifications.SchedulableTriggerInputTypes.DATE, date: w.at, channelId: CHANNEL },
+      }),
+    ),
+  );
+  if (weekly && !before.has(REVIEW)) {
     await Notifications.scheduleNotificationAsync({
       identifier: REVIEW,
       content: { title: "Weekly review", body: "See how your week went, and one thing to try." },
       // Sunday at 18:00
       trigger: { type: Notifications.SchedulableTriggerInputTypes.WEEKLY, weekday: 1, hour: 18, minute: 0, channelId: REVIEW },
     });
-    set.set(REVIEW, "");
   }
+  set = next;
 }
 
 /** Take away reminders on the screen for what's been done or put off since. */
