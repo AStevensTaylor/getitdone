@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { chmodSync, mkdirSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
@@ -63,6 +63,9 @@ test("the terminal app sends the screen as a signed screenshot, and says how the
   const { store, vision, cli } = await setUp(t);
   const task = store.add(input({ title: "File the report", proof: "before_after", standard: "It says sent" }));
   assert.match((await cli(["done", "report"])).err, /needs a photo/);
+  vision.answer = () => ({ pass: false, reason: "Too dark.", missing: [] });
+  assert.match((await cli(["proof", "report", "--screen"])).out, /^Before photo sent, as a screenshot\.\nNot yet\./);
+  vision.answer = () => ({ pass: true, reason: "Clear.", missing: [] });
   assert.match((await cli(["proof", "report", "--screen"])).out, /^Before photo sent, as a screenshot\.\nPassed\./);
   assert.equal(store.view(store.get(task.id)!).before!.source, "screenshot");
   vision.answer = () => ({ pass: false, reason: "It isn't sent.", missing: ["Send it"] });
@@ -94,4 +97,19 @@ test("the terminal app says what's missing when it can't capture the screen", li
   assert.match((await cli(["proof", "tidy", "--screen"], { WAYLAND_DISPLAY: "", DISPLAY: ":0" })).err, /maim, scrot/);
   assert.match((await cli(["proof", "tidy", "--select"])).err, /with slurp/);
   assert.match((await cli(["connect", "http://todo.example.com"])).err, /https:/);
+});
+
+test("closing the terminal app's capture tool doesn't open the next one", linuxOnly, async (t) => {
+  const { store, cli, dir } = await setUp(t);
+  store.add(input({ title: "Tidy up", proof: "photo" }));
+  for (const name of ["maim", "scrot"]) {
+    writeFileSync(join(dir, "bin", name), `#!${process.execPath}\nrequire("node:fs").appendFileSync(${JSON.stringify(join(dir, "ran"))}, "${name} ");\nsetTimeout(() => process.exit(1), 800);\n`);
+    chmodSync(join(dir, "bin", name), 0o755);
+  }
+  // A folder that can't be read is passed over
+  mkdirSync(join(dir, "closed"), { mode: 0 });
+  const closed = await cli(["proof", "tidy", "--select"], { WAYLAND_DISPLAY: "", DISPLAY: ":0", PATH: `${join(dir, "closed")}:${join(dir, "bin")}` });
+  chmodSync(join(dir, "closed"), 0o700);
+  assert.match(closed.err, /Nothing was picked/);
+  assert.equal(readFileSync(join(dir, "ran"), "utf8"), "maim ");
 });

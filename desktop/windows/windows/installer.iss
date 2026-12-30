@@ -17,7 +17,6 @@ PrivilegesRequired=lowest
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 MinVersion=10.0.18362
-AppMutex=GetItDone-app.getitdone.desktop
 CloseApplications=yes
 SetupIconFile=GetItDone\GetItDone.ico
 UninstallDisplayIcon={app}\GetItDone.exe
@@ -26,6 +25,27 @@ OutputBaseFilename=GetItDone-windows-x64
 Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern
+
+[Code]
+const
+  Running = 'GetItDone-app.getitdone.desktop';
+
+{ An update starts while the app is still closing. One that's open in the background is closed: it saves as it goes. }
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+var
+  I, Code: Integer;
+begin
+  Result := '';
+  for I := 1 to 100 do
+  begin
+    if not CheckForMutexes(Running) then
+      exit;
+    if (I = 50) or ((I = 1) and not WizardSilent) then
+      Exec(ExpandConstant('{cmd}'), '/c taskkill /f /im GetItDone.exe', '', SW_HIDE, ewWaitUntilTerminated, Code);
+    Sleep(200);
+  end;
+  Result := 'GetItDone is still open. Quit it from its icon next to the clock, and try again.';
+end;
 
 [InstallDelete]
 Type: filesandordirs; Name: "{app}\Bundle"

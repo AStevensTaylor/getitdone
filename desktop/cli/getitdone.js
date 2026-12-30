@@ -24,9 +24,9 @@ const HELP = `GetItDone in your terminal
   getitdone done <task>              Finish a task that needs no proof
   getitdone tick <task> <step>       Tick a step, by its number (--undo to untick)
   getitdone proof <task> [photo]     Send a photo as proof, or a picture of the screen:
-      --screen                       Capture the whole screen
+      --screen                       Capture the whole screen (on a Mac, the main one)
       --select                       Pick a part of the screen, or a window where the system offers that
-      --before                       It's the before photo (chosen by itself if that's what's missing)
+      --before                       It's the before photo (chosen by itself if that's missing or didn't pass)
       --step <number>                It's for this step
       --no-wait                      Don't wait for the check
   getitdone snooze <task> <when>     Put it off
@@ -204,7 +204,14 @@ function stepOf(/** @type {any} */ task, /** @type {string | undefined} */ numbe
 
 // ---- Photos ----
 
-const has = (/** @type {string} */ command) => (process.env.PATH ?? "").split(":").some((dir) => dir && statSync(join(dir, command), { throwIfNoEntry: false })?.isFile());
+const has = (/** @type {string} */ command) => (process.env.PATH ?? "").split(":").some((dir) => {
+  try {
+    return dir && statSync(join(dir, command)).isFile();
+  } catch {
+    // Not there, or not for us to see
+    return false;
+  }
+});
 
 /** For Windows, which has no command for it. Aware of scaling, or it would get only a part of a scaled screen. */
 const WINDOWS = `
@@ -251,8 +258,11 @@ function captureScreen(/** @type {boolean} */ select) {
   try {
     let why = "";
     for (const [command, ...args] of captures(select, file)) {
+      const began = Date.now();
       const { error, status, stderr } = spawnSync(/** @type {string} */ (command), args, { env: { ...process.env, GETITDONE_SHOT: file }, stdio: ["ignore", "ignore", "pipe"], timeout: 120_000, windowsHide: true });
       if (statSync(file, { throwIfNoEntry: false })?.size) return readFileSync(file);
+      // They closed it, and another would only ask again. One that doesn't work here fails at once
+      if (select && !error && Date.now() - began > 500) break;
       why ||= error?.message ?? (String(stderr ?? "").trim().split("\n")[0] || (status ? `${command} failed` : ""));
     }
     throw new Problem(select ? "Nothing was picked." : `The screen couldn't be captured${why ? `: ${why}` : ""}.${process.platform === "darwin" ? " Allow your terminal under Screen Recording in System Settings." : ""}`);
@@ -287,7 +297,7 @@ async function prove(words, file, { screen, select, before, step: number, "no-wa
   const step = number === undefined ? null : stepOf(task, number);
   if (step ? !step.needsPhoto : !isPhotoProof(task)) throw new Problem(step ? "That step doesn't need a photo." : `That task doesn't need a photo.${task.steps.some((/** @type {any} */ s) => s.needsPhoto && !s.done) ? " Its steps do: add --step <number>." : ""}`);
   if (task.cameraOnly) throw new Problem("This task only takes photos taken in the app.");
-  const kind = before || (!step && task.proof === "before_after" && !task.before) ? "before" : "after";
+  const kind = before || (!step && task.proof === "before_after" && !task.after && (!task.before || task.before.check?.verdict === "fail")) ? "before" : "after";
   let photo;
   if (capture) photo = captureScreen(select);
   else {
@@ -297,7 +307,7 @@ async function prove(words, file, { screen, select, before, step: number, "no-wa
       throw new Problem(`${file} can't be read.`);
     }
   }
-  if (photo.length > 12 * 1024 * 1024) throw new Problem(`That picture is over 12 MB.${screen ? " Try --select." : ""}`);
+  if (photo.length > 12 * 1024 * 1024) throw new Problem(`That picture is over 12 MB.${!screen ? "" : process.platform === "win32" ? " Press Win+Shift+S to save a part of the screen, and send that file." : " Try --select."}`);
   const path = `tasks/${task.id}/${step ? `steps/${step.id}/photo` : `photos/${kind}`}`;
   const source = capture || /screen.?shot|screen.?capture/i.test(basename(/** @type {string} */ (file))) ? "screenshot" : "existing";
   const what = `${step ? "Photo for the step" : kind === "before" ? "Before photo" : "Finished photo"} sent${source === "screenshot" ? ", as a screenshot" : ""}.`;

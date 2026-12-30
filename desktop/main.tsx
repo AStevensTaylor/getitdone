@@ -1,7 +1,7 @@
 import { useEffect, useState, type ComponentType } from "react";
 import { AppRegistry, Text, View } from "react-native";
 import { fillInDates } from "./dates";
-import { info, start } from "./host";
+import { info, shots, start } from "./host";
 
 /** Loads the app once what it keeps has been read. */
 function Main() {
@@ -10,6 +10,7 @@ function Main() {
   useEffect(() => {
     void start().then(() => {
       fillInDates(info.timeZone);
+      shots.sweep(Date.now());
       setApp({ it: (require("./src/App") as { App: ComponentType }).App });
     }).catch((e: Error) => setError(e.message));
   }, []);

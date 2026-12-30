@@ -189,6 +189,8 @@ export async function sendPhoto(task: About, slot: string, shot: Shot): Promise<
   await new File(shot.uri).copy(file);
   const signed = await DeviceKey.signPhoto(file.uri, shot.source, String(shot.at), path);
   queue(task, { method: "POST", path, at: shot.at, photo: { uri: file.uri, source: shot.source, ...signed } });
+  // No cache there that's cleared by itself
+  if (computer) new File(shot.uri).delete();
 }
 
 /** Finish a task with proof that isn't a photo, signed by this phone. See server/proof.ts. */

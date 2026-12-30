@@ -116,7 +116,7 @@ News from other people, such as being given a task or asked to unlock one, comes
 
 `desktop/` has native apps for Linux (X11 and Wayland), Windows and Mac. They share their screens with the Android app, and add:
 
-- **The screen as proof.** For work you do on the computer, press "Capture the screen", or pick a window or an area. The app hides while the picture is taken. You see it before it's sent, and it's labelled "screenshot". On Wayland, your desktop asks what to share.
+- **The screen as proof.** For work you do on the computer, press "Capture the screen", or pick a window or an area. It takes the screen that the app is on, and hides the app meanwhile. You see it before it's sent, and it's labelled "screenshot". On Wayland, your desktop asks what to share.
 - **Reminders in the background.** Closing the window leaves the app running. "Open when I sign in" in Settings starts it with the computer.
 
 Get them from the [releases page](https://github.com/AStevensTaylor/getitdone/releases/latest), then enter your server's address:
@@ -133,7 +133,7 @@ The web app can capture the screen too, in a desktop browser.
 
 ## In the terminal
 
-The releases page also has `getitdone-cli` for each system, which needs nothing else, and `getitdone.mjs` for any computer with Node 22 or later. The flake has it as `cli`. On Linux and Mac, make a downloaded one executable with `chmod +x`, and name it as you like.
+The releases page also has `getitdone-cli` for each system, which needs nothing else, and `getitdone.mjs` for any computer with Node 22 or later. The flake has it as `cli`. On Linux and Mac, make a downloaded one executable with `chmod +x`, and name it as you like. If a Mac refuses to open it, run `xattr -d com.apple.quarantine` on it once.
 
 ```sh
 getitdone connect https://todo.example.ts.net

@@ -82,6 +82,8 @@ static NSMenuItem *item(NSMenu *menu, NSString *title, SEL action, NSString *key
   _window.title = @"GetItDone";
   _window.releasedWhenClosed = NO;
   _window.delegate = self;
+  // Hiding it for a picture of the screen would leave an empty one
+  _window.collectionBehavior = NSWindowCollectionBehaviorFullScreenNone;
   _window.contentMinSize = NSMakeSize(360, 480);
   _window.contentView = [_factory.rootViewFactory viewWithModuleName:@"GetItDone" initialProperties:@{} launchOptions:@{}];
   [_window center];

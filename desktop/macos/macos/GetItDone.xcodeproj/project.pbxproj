@@ -163,6 +163,12 @@
 					"$(inherited)",
 					"-ObjC",
 					"-lc++",
+					"-framework",
+					ServiceManagement,
+					"-framework",
+					UserNotifications,
+					"-framework",
+					UniformTypeIdentifiers,
 				);
 				PRODUCT_BUNDLE_IDENTIFIER = app.getitdone.desktop;
 				PRODUCT_NAME = GetItDone;
@@ -182,6 +188,12 @@
 					"$(inherited)",
 					"-ObjC",
 					"-lc++",
+					"-framework",
+					ServiceManagement,
+					"-framework",
+					UserNotifications,
+					"-framework",
+					UniformTypeIdentifiers,
 				);
 				PRODUCT_BUNDLE_IDENTIFIER = app.getitdone.desktop;
 				PRODUCT_NAME = GetItDone;

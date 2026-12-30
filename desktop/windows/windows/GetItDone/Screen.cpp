@@ -323,8 +323,12 @@ void CALLBACK takeShot(HWND hwnd, UINT, UINT_PTR data, DWORD) {
   }
   if (!c->pick) {
     app::show();
-    const RECT all{0, 0, shot->area.right - shot->area.left, shot->area.bottom - shot->area.top};
-    return attempt(c->done, FAILED_TEXT, [&] { return keepShot(*shot, all, c->to, c->longSide); });
+    // The one that the app is on: all of them in one picture would be too small to read
+    MONITORINFO monitor{sizeof monitor};
+    GetMonitorInfoW(MonitorFromWindow(app::window(), MONITOR_DEFAULTTONEAREST), &monitor);
+    RECT part = monitor.rcMonitor;
+    OffsetRect(&part, -shot->area.left, -shot->area.top);
+    return attempt(c->done, FAILED_TEXT, [&] { return keepShot(*shot, part, c->to, c->longSide); });
   }
   choose(std::move(shot), [c, FAILED_TEXT](std::optional<RECT> part, const Shot &from) {
     app::show();

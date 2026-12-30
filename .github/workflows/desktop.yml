@@ -128,8 +128,14 @@ jobs:
       - name: Send the screen as proof
         timeout-minutes: 5
         run: |
-          MSYS2_ARG_CONV_EXCL='*' desktop/windows/dist/GetItDone-windows-x64.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /TASKS=
-          sleep 5; taskkill //f //im GetItDone.exe || true
+          install() { MSYS2_ARG_CONV_EXCL='*' desktop/windows/dist/GetItDone-windows-x64.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART; sleep 5; }
+          running() { tasklist //fi "imagename eq GetItDone.exe" //fo csv //nh | cut -d, -f2 | grep '[0-9]'; }
+          install; before=$(running)
+          # An update, with the app open
+          install; after=$(running)
+          echo "Open as $before, and after the update as $after"
+          [ "$before" != "$after" ]
+          taskkill //f //im GetItDone.exe; sleep 1
           node desktop/test/smoke.js app "$LOCALAPPDATA/Programs/GetItDone/GetItDone.exe"
       - if: always()
         uses: actions/upload-artifact@v7.0.2

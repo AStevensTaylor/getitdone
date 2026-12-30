@@ -75,6 +75,23 @@ export const files = {
   remove: (uri: string) => Native.remove(path(uri)),
 };
 
+/** Pictures that were just taken, until they're sent or not wanted. Listed, as one may be left over when the app closes. */
+export const shots = {
+  list: () => JSON.parse(store.get("shots") ?? "[]") as Array<{ uri: string; at: number }>,
+  add(name: string): string {
+    const path = `${info.folder}/shots/${name}.jpg`;
+    store.set("shots", JSON.stringify([...shots.list(), { uri: uriOf(path), at: Date.now() }]));
+    return path;
+  },
+  remove(...uris: string[]) {
+    if (!uris.length) return;
+    store.set("shots", JSON.stringify(shots.list().filter((s) => !uris.includes(s.uri))));
+    for (const uri of uris) void files.remove(uri).catch((e: unknown) => console.warn("Deleting:", e));
+  },
+  /** Those that nothing can need any more. */
+  sweep: (before: number) => shots.remove(...shots.list().filter((s) => s.at < before).map((s) => s.uri)),
+};
+
 let pool: Uint8Array | null = null, used = 0;
 /** Random bytes at once, where asking the system takes a moment. */
 export function randomBytes(n: number): Uint8Array {

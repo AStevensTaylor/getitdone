@@ -1,6 +1,6 @@
 // The little of expo-file-system that the app uses.
 
-import { files, info, uriOf } from "../host";
+import { files, info, shots, uriOf } from "../host";
 
 export class Directory {
   uri: string;
@@ -21,6 +21,6 @@ export class File {
   base64 = () => files.read(this.uri);
   copy = async (to: File) => files.write(to.uri, await files.read(this.uri));
   delete() {
-    void files.remove(this.uri).catch((e: unknown) => console.warn("Deleting:", e));
+    shots.remove(this.uri);
   }
 }

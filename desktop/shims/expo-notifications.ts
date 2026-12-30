@@ -28,8 +28,7 @@ function show({ identifier, content }: Request) {
   shown.add(identifier);
   Native.notify(identifier, content.title, content.body).catch((e: unknown) => console.warn("Notification:", e));
 }
-// Rather than one long wait for each, which a sleeping computer would stretch
-setInterval(() => {
+function showDue() {
   const now = Date.now();
   for (const w of [...waiting.values()]) {
     if (w.at > now) continue;
@@ -37,14 +36,23 @@ setInterval(() => {
     if (w.at > now - TOO_LATE) show(w);
     if (w.trigger.type === SchedulableTriggerInputTypes.WEEKLY) waiting.set(w.identifier, { ...w, at: nextTime(w.trigger) });
   }
-}, 5_000);
+}
+// Rather than one long wait for each, which a sleeping computer would stretch
+setInterval(showDue, 5_000);
 
 export const setNotificationHandler = (_handler: unknown) => {};
 export const setNotificationChannelAsync = async (_id: string, _channel: unknown) => {};
 export const getPermissionsAsync = async () => ({ granted: true, canAskAgain: true });
 export const requestPermissionsAsync = getPermissionsAsync;
-export const cancelAllScheduledNotificationsAsync = async () => waiting.clear();
-export const cancelScheduledNotificationAsync = async (id: string) => void waiting.delete(id);
+export const cancelAllScheduledNotificationsAsync = async () => {
+  showDue();
+  waiting.clear();
+};
+/** The app takes back those whose time has passed, thinking that the system has shown them. So they go first. */
+export async function cancelScheduledNotificationAsync(id: string) {
+  showDue();
+  waiting.delete(id);
+}
 export const getPresentedNotificationsAsync = async () => [...shown].map((identifier) => ({ request: { identifier } }));
 export async function dismissNotificationAsync(id: string) {
   shown.delete(id);

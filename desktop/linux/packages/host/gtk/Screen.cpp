@@ -10,6 +10,8 @@
 #include <glib/gstdio.h>
 
 #include <algorithm>
+#include <cmath>
+#include <functional>
 #include <memory>
 #include <vector>
 
@@ -52,7 +54,7 @@ std::string keep(GdkPixbuf* picture, const std::string& to, int longSide, const 
   return "{\"width\":" + std::to_string(width) + ",\"height\":" + std::to_string(height) + ",\"name\":" + quoted(name) + ",\"type\":" + quoted(type) + "}";
 }
 
-std::string keepFile(const char* path, const std::string& to, int longSide, std::string& error) {
+std::string keepFile(const char* path, const std::string& to, int longSide, std::string& error, const std::function<GdkPixbuf*(GdkPixbuf*)>& cut = nullptr) {
   g_autoptr(GError) failure = nullptr;
   g_autoptr(GdkPixbuf) raw = gdk_pixbuf_new_from_file(path, &failure);
   if (raw == nullptr) {
@@ -64,7 +66,8 @@ std::string keepFile(const char* path, const std::string& to, int longSide, std:
   g_autofree char* name = g_path_get_basename(path);
   g_autofree char* guess = g_content_type_guess(path, nullptr, 0, nullptr);
   g_autofree char* type = g_content_type_get_mime_type(guess);
-  return keep(upright, to, longSide, name, type != nullptr ? type : "", error);
+  g_autoptr(GdkPixbuf) part = cut ? cut(upright) : GDK_PIXBUF(g_object_ref(upright));
+  return keep(part, to, longSide, name, type != nullptr ? type : "", error);
 }
 
 // Hides the app's windows, so that they aren't in the picture, and shows them again when it's over.
@@ -93,7 +96,50 @@ class Aside {
   std::vector<GtkWindow*> windows_;
 };
 
+// The screen the app is on, and all of them together, as the desktop counts them.
+struct Screens {
+  GdkRectangle one{}, all{};
+
+  explicit Screens(GtkWindow* window) {
+    GdkSurface* surface = window != nullptr ? gtk_native_get_surface(GTK_NATIVE(window)) : nullptr;
+    if (surface == nullptr) {
+      return;
+    }
+    GdkDisplay* display = gdk_surface_get_display(surface);
+    if (GdkMonitor* monitor = gdk_display_get_monitor_at_surface(display, surface)) {
+      gdk_monitor_get_geometry(monitor, &one);
+    }
+    GListModel* monitors = gdk_display_get_monitors(display);
+    for (guint i = 0; i < g_list_model_get_n_items(monitors); i++) {
+      g_autoptr(GdkMonitor) monitor = GDK_MONITOR(g_list_model_get_item(monitors, i));
+      GdkRectangle its;
+      gdk_monitor_get_geometry(monitor, &its);
+      if (i == 0) {
+        all = its;
+      } else {
+        gdk_rectangle_union(&all, &its, &all);
+      }
+    }
+  }
+
+  // Cuts a picture of all of them down to the one, as it would be too small to read. Others stay as they are.
+  GdkPixbuf* cut(GdkPixbuf* picture) const {
+    const int width = gdk_pixbuf_get_width(picture), height = gdk_pixbuf_get_height(picture);
+    if (one.width <= 0 || gdk_rectangle_equal(&one, &all)) {
+      return GDK_PIXBUF(g_object_ref(picture));
+    }
+    const double scale = static_cast<double>(width) / all.width;
+    if (std::abs(all.height * scale - height) > 2) {
+      return GDK_PIXBUF(g_object_ref(picture));
+    }
+    const int x = std::clamp(static_cast<int>((one.x - all.x) * scale), 0, width - 1), y = std::clamp(static_cast<int>((one.y - all.y) * scale), 0, height - 1);
+    return gdk_pixbuf_new_subpixbuf(picture, x, y, std::clamp(static_cast<int>(one.width * scale), 1, width - x), std::clamp(static_cast<int>(one.height * scale), 1, height - y));
+  }
+};
+
 struct Capture {
+  // Known only while the window shows, so before it's put aside
+  Screens screens;
   std::unique_ptr<Aside> aside;
   bool interactive;
   std::string to;
@@ -143,7 +189,8 @@ void captureX11(Capture* c, const std::string& otherwise) {
         p[2] = pixel;
       }
     }
-    kept = keep(picture, c->to, c->longSide, "screenshot.png", "image/png", error);
+    g_autoptr(GdkPixbuf) part = c->screens.cut(picture);
+    kept = keep(part, c->to, c->longSide, "screenshot.png", "image/png", error);
   } else {
     error = "The screen can't be read.";
   }
@@ -165,7 +212,7 @@ void onShot(GObject* source, GAsyncResult* result, gpointer data) {
   }
   g_autofree char* path = g_filename_from_uri(uri, nullptr, nullptr);
   std::string error;
-  const std::string kept = path != nullptr ? keepFile(path, c->to, c->longSide, error) : "";
+  const std::string kept = path != nullptr ? keepFile(path, c->to, c->longSide, error, [c](GdkPixbuf* picture) { return c->interactive ? GDK_PIXBUF(g_object_ref(picture)) : c->screens.cut(picture); }) : "";
   // The portal leaves it among the person's pictures, where they didn't ask for it
   if (path != nullptr) {
     g_unlink(path);
@@ -206,7 +253,7 @@ void onPicked(GObject* source, GAsyncResult* result, gpointer data) {
 } // namespace
 
 void captureScreen(GtkApplication* application, bool interactive, const std::string& to, int longSide, Done done) {
-  auto* c = new Capture{std::make_unique<Aside>(application), interactive, to, longSide, std::move(done)};
+  auto* c = new Capture{Screens(gtk_application_get_active_window(application)), std::make_unique<Aside>(application), interactive, to, longSide, std::move(done)};
   // Desktops fade windows out
   g_timeout_add(600, takeShot, c);
 }
