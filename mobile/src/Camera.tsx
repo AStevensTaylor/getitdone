@@ -17,7 +17,7 @@ async function shrink(uri: string, width: number, height: number): Promise<strin
   return (await (await edit.renderAsync()).saveAsync({ compress: 0.88, format: SaveFormat.JPEG })).uri;
 }
 
-function isScreenshot({ fileName, mimeType, width, height }: ImagePicker.ImagePickerAsset): boolean {
+export function isScreenshot({ fileName, mimeType, width, height }: Pick<ImagePicker.ImagePickerAsset, "fileName" | "mimeType" | "width" | "height">): boolean {
   if (/screen.?shot|screen.?capture/i.test(fileName ?? "")) return true;
   const screen = Dimensions.get("screen");
   const sides = [screen.width, screen.height].map((n) => Math.round(n * PixelRatio.get())).sort((a, b) => a - b);

@@ -23,6 +23,7 @@
       "expo-sqlite",
       "expo-image-picker",
       "expo-background-task",
+      "./modules/incoming/plugin",
       ["expo-build-properties", { "android": { "minSdkVersion": 28 } }]
     ]
   }

@@ -1,0 +1,16 @@
+<resources>
+  <string name="widget_name">GetItDone</string>
+  <string name="widget_about">Your next tasks, and a button to add one.</string>
+  <string name="widget_left">%1$d left today</string>
+  <string name="widget_none_left">Nothing left today</string>
+  <string name="widget_add">Add task</string>
+  <string name="widget_empty">Nothing to do.</string>
+  <string name="widget_not_connected">Open the app to connect it to your server.</string>
+  <string name="widget_hidden">Task</string>
+  <string name="widget_any_time">Any time</string>
+  <string name="widget_overdue">Overdue, %1$s</string>
+  <!-- For the picture of it in the list of widgets -->
+  <string name="widget_sample_left">1 left today</string>
+  <string name="widget_sample_title">Clean the kitchen</string>
+  <string name="widget_sample_time">Sun 18:00</string>
+</resources>

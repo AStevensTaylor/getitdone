@@ -4,9 +4,11 @@ import { api, setState, useData, verification } from "./data";
 import type { Settings as Values, State } from "./model";
 import { AddPlace } from "./Places";
 import { Button, Choice, Page, s, T, Tick } from "./ui";
+import { setWidgetNames, widgetNames } from "./widget";
 
 export function Settings({ onClose, onServer }: { onClose: () => void; onServer: () => void }) {
-  const { state, server } = useData();
+  const { state, server, view } = useData();
+  const [names, setNames] = useState(widgetNames);
   const [v, setV] = useState<Values>(state!.settings);
   const [adding, setAdding] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -52,6 +54,7 @@ export function Settings({ onClose, onServer }: { onClose: () => void; onServer:
       ))}
       <View style={{ alignItems: "flex-start" }}><Button label="Add a place" onPress={() => setAdding(true)} /></View>
       <T kind="heading">This phone</T>
+      <Tick label="Show task names on the widget" checked={names} onChange={(show) => { setNames(show); setWidgetNames(show, view); }} />
       <T kind="soft">{ok ? "Verified: photos are signed in this phone's secure hardware." : `Not verified${why ? `: ${why}` : " yet."}`}</T>
       <T kind="soft">{`Server: ${server}`}</T>
       <View style={{ alignItems: "flex-start", marginTop: 8 }}><Button label="Change server" onPress={onServer} /></View>

@@ -1,10 +1,11 @@
 import DateTimePicker, { DateTimePickerAndroid } from "@react-native-community/datetimepicker";
 import * as Crypto from "expo-crypto";
 import { File } from "expo-file-system";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Image, View } from "react-native";
 import { Camera } from "./Camera";
-import { api, change, sendPhoto, useData, type Shot } from "./data";
+import { api, ApiError, change, sendPhoto, useData, type Shot } from "./data";
+import type { Start } from "./Incoming";
 import type { Proof, Repeat, Size, Step, Task, TaskBody } from "./model";
 import { AddPlace } from "./Places";
 import { Button, Choice, Field, Page, s, T, Tick } from "./ui";
@@ -32,8 +33,8 @@ function pickDue(from: string | null, done: (iso: string) => void) {
   });
 }
 
-/** Edit a task, or add one, filled in from `copy` if there is one. */
-export function Editor({ task, copy, onClose }: { task: Task | null; copy: Task | null; onClose: () => void }) {
+/** Edit a task, or add one, filled in from `copy` or planned from `start` if there is one. */
+export function Editor({ task, copy, start, onClose }: { task: Task | null; copy: Task | null; start?: Start; onClose: () => void }) {
   const { state } = useData();
   const me = state!.me;
   const blank: Draft = { title: "", notes: "", due: null, repeat: null, size: "small", proof: "none", standard: "", placeId: null, ownerId: me, steps: [] };
@@ -46,8 +47,8 @@ export function Editor({ task, copy, onClose }: { task: Task | null; copy: Task 
       placeId: state!.places.find((p) => p.id === copy.place?.id)?.id ?? null,
     };
   });
-  const [words, setWords] = useState("");
-  const [photo, setPhoto] = useState<Shot | null>(null);
+  const [words, setWords] = useState(start?.words ?? "");
+  const [photo, setPhoto] = useState<Shot | null>(start?.photo ?? null);
   const [camera, setCamera] = useState(false);
   const [adding, setAdding] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -59,12 +60,23 @@ export function Editor({ task, copy, onClose }: { task: Task | null; copy: Task 
     setBusy(true);
     setError("");
     try {
+      // Without a connection this fails within seconds, where the plan is given minutes
+      await api("GET", "tasks");
       const p = await api<Plan>("POST", "plan", { description: words.trim(), timeZone: timeZone(), photo: photo ? await new File(photo.uri).base64() : null });
       setDraft({ ...blank, ...p, steps: p.steps.map((x) => ({ ...x, id: Crypto.randomUUID() })) });
     } catch (e) {
-      setError((e as Error).message);
+      setError(e instanceof ApiError && e.status === 0 ? "Planning needs a connection to your server. Try again when you have one, or add it by hand." : (e as Error).message);
     }
     setBusy(false);
+  };
+  useEffect(() => {
+    if (start?.plan) void plan();
+  }, []);
+  const byHand = () => {
+    const text = words.trim();
+    setError("");
+    // What doesn't fit in the title goes in the notes
+    setDraft({ ...blank, title: text.split("\n")[0]!.slice(0, 120), notes: text.length > 120 || text.includes("\n") ? text.slice(0, 1000) : "" });
   };
 
   if (camera) return <Camera title="How it looks now" cameraOnly={state!.settings.cameraOnly} onClose={() => setCamera(false)} onUse={(shot) => { setPhoto(shot); setCamera(false); }} />;
@@ -77,12 +89,12 @@ export function Editor({ task, copy, onClose }: { task: Task | null; copy: Task 
         onClose={onClose}
         footer={
           <>
-            <Button label="By hand" disabled={busy} onPress={() => { setError(""); setDraft({ ...blank, title: words.trim().slice(0, 120) }); }} />
+            <Button label="By hand" disabled={busy} onPress={byHand} />
             <Button kind="primary" label={busy ? "Planning…" : "Plan it"} busy={busy} onPress={() => void plan()} />
           </>
         }
       >
-        <Field label="What needs doing?" value={words} onChangeText={setWords} multiline maxLength={2000} autoFocus style={{ minHeight: 130 }} placeholder="Clean the kitchen properly every Sunday evening, including the oven" />
+        <Field label="What needs doing?" value={words} onChangeText={setWords} multiline maxLength={2000} autoFocus={!start?.plan} style={{ minHeight: 130 }} placeholder="Clean the kitchen properly every Sunday evening, including the oven" />
         {photo ? (
           <View style={[s.row, { marginBottom: 12 }]}>
             <Image source={{ uri: photo.uri }} style={{ width: 110, height: 82, borderRadius: 8 }} accessibilityLabel="How it looks now" />
@@ -91,6 +103,7 @@ export function Editor({ task, copy, onClose }: { task: Task | null; copy: Task 
         ) : (
           <View style={{ marginBottom: 12, alignItems: "flex-start" }}><Button label="Add a photo of how it looks now" onPress={() => setCamera(true)} /></View>
         )}
+        {!!start?.note && <T style={{ marginBottom: 12 }}>{start.note}</T>}
         <T kind="soft">Say it however you like. You'll see the due time, steps and checks before it's saved.</T>
         {!!error && <T kind="error" style={{ marginTop: 10 }}>{error}</T>}
       </Page>

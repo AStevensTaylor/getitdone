@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type ComponentRef } from "react";
 import { AppState, RefreshControl, ScrollView, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { startBackgroundSync } from "./background";
@@ -6,6 +6,7 @@ import { Camera } from "./Camera";
 import { Card, ClosedRow, type Actions } from "./Card";
 import { connect, dismissProblems, sendPhoto, sync, useData } from "./data";
 import { Editor } from "./Editor";
+import { Spot, useStarts, useWaitingShare } from "./Incoming";
 import { photoProof, time, type Task } from "./model";
 import { Progress } from "./Progress";
 import { Settings } from "./Settings";
@@ -27,6 +28,7 @@ function Main() {
 function Connect({ onDone }: { onDone: () => void }) {
   const c = useTheme();
   const { server } = useData();
+  const shared = useWaitingShare();
   const [address, setAddress] = useState(server);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -45,6 +47,7 @@ function Connect({ onDone }: { onDone: () => void }) {
     <SafeAreaView style={{ flex: 1, backgroundColor: c.bg, padding: 20 }}>
       <T kind="title" style={{ marginTop: 40, marginBottom: 8 }}>GetItDone</T>
       <T style={{ marginBottom: 20 }}>Turn on Tailscale, then enter the address you open the app at in a browser.</T>
+      {shared && <T style={{ marginBottom: 20 }}>What you shared is kept, and opens once you're connected.</T>}
       <Field label="Address" value={address} onChangeText={setAddress} autoCapitalize="none" autoCorrect={false} keyboardType="url" placeholder="todo.example.ts.net" onSubmitEditing={() => void go()} />
       <Button kind="primary" label="Connect" busy={busy} disabled={!address.trim()} onPress={() => void go()} />
       {!!error && <T kind="error" style={{ marginTop: 12 }}>{error}</T>}
@@ -84,6 +87,13 @@ function Home({ onServer }: { onServer: () => void }) {
 
   const actions = useMemo<Actions>(() => ({ edit: setEditing, duplicate: setCopying, take: (task, slot, title) => setShot({ task, slot, title }) }), []);
   const { open, given, closed } = view!;
+  const list = useRef<ComponentRef<typeof ScrollView>>(null), content = useRef<ComponentRef<typeof View>>(null);
+  const { starts, close, target, gone, dismiss } = useStarts({
+    cameraOnly: state!.settings.cameraOnly,
+    adding: page === "add",
+    has: (id) => [...open, ...given].some((t) => t.id === id),
+    onTask: () => setPage((p) => (p === "add" ? p : null)),
+  });
   const now = Date.now(), tonight = startOfDay(1);
   const groups: Array<[string, Task[]]> = [
     ["Overdue", open.filter((t) => time(t.due) < now)],
@@ -98,13 +108,19 @@ function Home({ onServer }: { onServer: () => void }) {
         <T kind="title" style={{ flex: 1 }}>GetItDone</T>
         <Button kind="primary" label="Add task" onPress={() => setPage("add")} />
       </View>
-      <ScrollView contentContainerStyle={{ padding: 16, paddingBottom: 40 }} refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => { setRefreshing(true); void sync().finally(() => setRefreshing(false)); }} />}>
+      <ScrollView ref={list} innerViewRef={content} contentContainerStyle={{ padding: 16, paddingBottom: 40 }} refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => { setRefreshing(true); void sync().finally(() => setRefreshing(false)); }} />}>
         {offline && (
           <View style={[s.banner, { backgroundColor: c.wait }]}>
             <T>{waiting ? `You're offline. ${waiting} ${waiting === 1 ? "change is" : "changes are"} saved on this phone and will be sent when you're back.` : "You're offline. You can carry on, and it will catch up when you're back."}</T>
           </View>
         )}
         {!!(error || photoError) && <View style={[s.banner, { backgroundColor: c.wait }]}><T>{error || photoError}</T></View>}
+        {gone && (
+          <View style={[s.banner, { backgroundColor: c.wait }]}>
+            <T>That task isn't on your list any more.</T>
+            <View style={{ alignItems: "flex-start" }}><Button label="OK" onPress={dismiss} /></View>
+          </View>
+        )}
         {problems.length > 0 && (
           <View style={[s.banner, { backgroundColor: c.wait }]}>
             <T>These changes couldn't be saved:</T>
@@ -116,7 +132,7 @@ function Home({ onServer }: { onServer: () => void }) {
         {groups.map(([name, tasks]) => tasks.length > 0 && (
           <View key={name}>
             <T kind="heading">{name}</T>
-            {tasks.map((t) => <Card key={t.id} task={t} actions={actions} />)}
+            {tasks.map((t) => <Spot key={t.id} wanted={target?.taskId === t.id ? target.id : null} list={list} content={content}><Card task={t} actions={actions} /></Spot>)}
           </View>
         ))}
         {closed.length > 0 && <T kind="heading">Finished</T>}
@@ -129,6 +145,7 @@ function Home({ onServer }: { onServer: () => void }) {
       {page === "settings" && <Settings onClose={() => setPage(null)} onServer={onServer} />}
       {page === "progress" && <Progress onClose={() => setPage(null)} />}
       {(page === "add" || editing || copying) && <Editor task={editing} copy={copying} onClose={() => { setPage(null); setEditing(null); setCopying(null); }} />}
+      {starts.map((x) => <Editor key={x.id} task={null} copy={null} start={x} onClose={() => close(x.id)} />)}
       {shot && (
         <Camera
           title={shot.title}
