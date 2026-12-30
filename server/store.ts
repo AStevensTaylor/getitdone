@@ -11,7 +11,7 @@ import type { CheckIn, Place } from "./place.ts";
 import { daysAgo, review, reviewDay, type Ended, type PutOff, type Reason, type Review } from "./review.ts";
 import type { Signature, Source } from "./signature.ts";
 import { nextTurn } from "./people.ts";
-import { dueBetween, graceMs, nextDue, type Repeat } from "./schedule.ts";
+import { dueBetween, graceMs, isTimeZone, nextDue, type Repeat } from "./schedule.ts";
 import { pointsFor, summarise, type Result, type Size, type Stats } from "./stats.ts";
 import { Settings, type TaskRules } from "./settings.ts";
 import { Shop, SHOP_SCHEMA } from "./shop.ts";
@@ -274,7 +274,7 @@ export class Store {
     this.#addColumn("users", "reviewed", "TEXT");
     this.#addColumn("tasks", "timerAt", "TEXT");
     this.#now = now;
-    this.shop = new Shop(this.#db, now, (userId, timeZone) => this.stats(userId, timeZone));
+    this.shop = new Shop(this.#db, now, (userId, timeZone) => this.stats(userId, timeZone), (userId) => this.timeZone(userId));
     // Tasks closed before there were points
     for (const row of this.#db.prepare(`${SELECT_TASK} WHERE t.status <> 'open' AND t.ownerId IS NOT NULL AND t.id NOT IN (SELECT taskId FROM results)`).all()) this.#addResult(asTask(row));
   }
@@ -371,7 +371,8 @@ export class Store {
   }
 
   timeZone(userId: string): string {
-    return (this.#db.prepare("SELECT timeZone FROM users WHERE id = ?").get(userId) as { timeZone: string | null } | undefined)?.timeZone ?? "UTC";
+    const { timeZone } = (this.#db.prepare("SELECT timeZone FROM users WHERE id = ?").get(userId) as { timeZone: string | null } | undefined) ?? {};
+    return isTimeZone(timeZone) ? timeZone : "UTC";
   }
 
   addDevice(userId: string, key: DeviceKey): void {
@@ -518,7 +519,7 @@ export class Store {
     return this.#tx(() => {
       const rows = this.#db.prepare("SELECT id, timeZone, reviewed FROM users WHERE timeZone IS NOT NULL").all() as Array<{ id: string; timeZone: string; reviewed: string | null }>;
       return rows.flatMap(({ id, timeZone, reviewed }) => {
-        const day = reviewDay(timeZone, this.#now());
+        const day = reviewDay(isTimeZone(timeZone) ? timeZone : "UTC", this.#now());
         if (!day || day === reviewed || !this.settings(id).weeklyReview) return [];
         this.#db.prepare("UPDATE users SET reviewed = ? WHERE id = ?").run(day, id);
         return [id];
@@ -801,15 +802,17 @@ export class Store {
   }
 
   /**
-   * End locks that are due to, and close repeating tasks whose time has run out, except those with a photo still waiting to be judged. One-off tasks
-   * stay open, overdue, until they're dealt with.
+   * End locks that are due to, and close repeating tasks whose time has run out, except those with a photo still waiting to be judged
+   * or a timer that's still running, with half an hour more to press Finish. One-off tasks stay open, overdue, until
+   * they're dealt with.
    */
   sweep(): void {
     this.#endLocks();
-    const rows = this.#db.prepare(`${SELECT_TASK} WHERE t.status = 'open' AND t.seriesId IS NOT NULL AND t.due < ?`).all(this.#iso()) as unknown as Task[];
+    const rows = this.#db.prepare(`${SELECT_TASK} WHERE t.status = 'open' AND t.seriesId IS NOT NULL AND t.due < ?`).all(this.#iso()).map(asTask);
     const waiting = new Set(this.waitingPhotos().filter((p) => p.kind !== "before").map((p) => p.taskId));
     for (const t of rows) {
-      if (!waiting.has(t.id) && this.#now() > Date.parse(t.due!) + graceMs(t.repeat!)) this.finish(t.id, "missed");
+      const timed = t.timerAt && t.minutes ? Date.parse(t.timerAt) + (t.minutes + 30) * 60_000 : 0;
+      if (!waiting.has(t.id) && this.#now() > Math.max(Date.parse(t.due!) + graceMs(t.repeat!), timed)) this.finish(t.id, "missed");
     }
   }
 

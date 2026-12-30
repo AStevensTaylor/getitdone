@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { firstDue, nextDue, type Repeat } from "../server/schedule.ts";
+import { firstDue, nextDue, type Repeat, isTimeZone } from "../server/schedule.ts";
 
 const LONDON = "Europe/London";
 const next = (start: string, repeat: Parameters<typeof nextDue>[2], after = start) => nextDue(start, LONDON, repeat, Date.parse(after));
@@ -36,4 +36,8 @@ test("the first due time copes with a missing or past day and time", () => {
   assert.equal(due("", "08:00"), "2026-01-08T08:00");
   assert.equal(due("", "", "daily"), "2026-01-07T23:59");
   assert.equal(due("2026-01-07", "08:00", "weekly"), "2026-01-14T08:00");
+});
+
+test("a time zone has to be one that dates can be worked out in", () => {
+  assert.deepEqual(["Europe/London", "UTC", "ACT", "SystemV/PST8", "Nowhere", null].map(isTimeZone), [true, true, false, false, false, false]);
 });

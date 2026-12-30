@@ -135,7 +135,7 @@ form input:not([type=radio], [type=checkbox]), select, textarea {
 fieldset { margin: 0 0 12px; padding: 0; border: 0; }
 legend { padding: 0; font-size: .9rem; color: var(--soft); }
 form .choice { display: flex; align-items: center; gap: 10px; min-height: 40px; margin: 0; font-size: 1rem; color: var(--ink); }
-.choice input { width: 20px; height: 20px; margin: 0; accent-color: var(--accent); }
+.choice input { flex: none; width: 20px; height: 20px; margin: 0; accent-color: var(--accent); }
 .error { margin: 8px 0 0; color: var(--bad); }
 .error:empty { display: none; }
 .actions button { white-space: nowrap; }

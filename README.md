@@ -140,7 +140,7 @@ A task keeps the lock, limit and strictness it was added with. Loosening the set
 
 ## Points and streaks
 
-Each task has a size, from tiny (10 points) to huge (80). The model suggests one when it plans a task. Proof by photo or by being there is worth half as much again. A task done after its first due time is worth half, so putting it off costs points.
+Each task has a size, from tiny (10 points) to huge (80). The model suggests one when it plans a task. Proof of any kind is worth half as much again. A task done after its first due time is worth half, so putting it off costs points.
 
 A streak counts the days in a row on which you did something. A day with nothing due doesn't break it; a day you let something slip does. Repeating tasks show how many times in a row you've done them. Points stay when you delete a task, without a record of what it was.
 
@@ -148,7 +148,7 @@ A streak counts the days in a row on which you did something. A day with nothing
 
 Your points left to spend are at the top of the app. Tap them to open your shop: add rewards with a price and, if you like, a limit such as once a day. Buying one puts it in "Yours to use". If you haven't used it, you can return it within 10 minutes. Spending doesn't lower your total points or your streak, and points from before there was a shop count too.
 
-A lower price or a looser limit starts 24 hours after you save it. Raising a price is immediate.
+A lower price or a looser limit starts 24 hours after you save it. Raising a price is immediate. That's a nudge, not a lock: you can still remove a reward and add it again.
 
 A streak saver costs 150 points. If a day would end your streak, one is used by itself and the streak carries on. You can buy one a week and hold two. One bought after the day is over can't mend it.
 
@@ -180,9 +180,9 @@ Save places under Settings by moving a map under the pin, searching for an addre
 
 **NFC tags** are cheap stickers for the things your tasks are about, such as a pill box. Save one in the Android app under Settings by tapping and naming it. A task then asks you to tap it, from its card. Nothing is written to the tag. The server gets a hash of the tag's number, and people you give a task to see only its name. Whoever can hold a phone to the tag beforehand could make a copy of it.
 
-**Health goals** are read from Health Connect on Android: steps, minutes of exercise, or sleep. Steps and exercise count from the start of the day the task is due, and sleep if it ended that day. Entries typed in by hand don't count, and time that two apps recorded counts once. Your phone adds it up and sends only the total. Steps count only from apps that Health Connect is set to use for its totals.
+**Health goals** are read from Health Connect on Android: steps, minutes of exercise, or sleep. Steps and exercise count from the start of the day the task is due, and for a repeating task only until that day ends. Sleep counts if it ended that day. Entries typed in by hand don't count, and time that two apps recorded counts once. Your phone adds it up and sends only the total. Steps count only from apps that Health Connect is set to use for its totals.
 
-**Timers** work in both apps, also without a connection. Start one and it runs until you finish or stop it, even with the app closed, and you're told when the time is up. In the web app, that needs reminders turned on and a connection when you start. Stopping goes back to zero. The server refuses a finish that comes too early, but it goes by your device's clock when you were offline, and it can't tell what you did meanwhile.
+**Timers** work in both apps, also without a connection. Start one and it runs until you finish or stop it, even with the app closed, and you're told when the time is up. In the web app, that needs reminders turned on and a connection when you start. Stopping goes back to zero. The server refuses a finish that comes too early, but it goes by your device's clock, as you may have been offline, and it can't tell what you did meanwhile.
 
 The Android app signs all three in the phone's secure hardware, and they're labelled "verified phone" like photos. Tags and health goals can be set up in the web app, but only finished in the Android app.
 
@@ -201,8 +201,6 @@ Partners see the title, due time, who it's for, whether it's locked and the poin
 Tick who takes turns when you add or edit a repeating task. It starts with the person under "For". Doing it passes the next one on. If it's missed or skipped, the next one is still theirs. Work that was done in time but arrives late still passes the turn on, unless they've started the next one or someone has done a later one.
 
 Whoever is next is told, and the others see whose turn it is. Photos of earlier runs stay with whoever took them and the person who gave the task. Each person has their own count of times in a row. Someone who was given the task can stop taking turns when it's their turn, instead of handing it back.
-
-News for partners and about turns is sent by the web app's reminders, not the Android app's.
 
 ## Working offline
 

@@ -8,7 +8,7 @@ import { Checker } from "../server/checker.ts";
 import { Notifier } from "../server/notify.ts";
 import { goalText, lengthText } from "../server/proof.ts";
 import { Store, type TaskInput } from "../server/store.ts";
-import { FakePush, FakeVision, input, subscription, tempDir } from "./helpers.ts";
+import { clockStore, FakePush, FakeVision, input, subscription, tempDir } from "./helpers.ts";
 
 async function app(t: TestContext) {
   const store = new Store(tempDir(t)), vision = new FakeVision(), push = new FakePush();
@@ -198,4 +198,16 @@ test("amounts read naturally", () => {
   assert.deepEqual([1, 25, 60, 61, 125].map(lengthText), ["1 minute", "25 minutes", "1 hour", "1 hour 1 minute", "2 hours 5 minutes"]);
   assert.equal(goalText({ what: "exercise", amount: 30 }), "30 minutes of exercise");
   assert.equal(goalText({ what: "steps", amount: 10000 }), "10,000 steps");
+});
+
+test("a run isn't missed while its timer is going", (t) => {
+  const { store, set } = clockStore(t, "2026-03-02T17:00:00Z");
+  const task = store.add({ ...input({ due: "2026-03-02T18:00:00Z", repeat: "daily" }), proof: "timer", minutes: 60 });
+  store.setTimer(task.id, Date.parse("2026-03-03T05:30:00Z"));
+  set("2026-03-03T06:35:00Z");
+  store.sweep();
+  assert.equal(store.get(task.id)!.status, "open");
+  set("2026-03-03T07:01:00Z");
+  store.sweep();
+  assert.equal(store.get(task.id)!.status, "missed");
 });

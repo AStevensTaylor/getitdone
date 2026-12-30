@@ -73,6 +73,8 @@ export function isTimeZone(tz: unknown): tz is string {
   if (typeof tz !== "string") return false;
   try {
     new Intl.DateTimeFormat("en", { timeZone: tz });
+    // This one refuses a few that the other takes, such as "ACT"
+    Temporal.Now.zonedDateTimeISO(tz);
     return true;
   } catch {
     return false;

@@ -122,7 +122,7 @@ test("limits and returns", (t) => {
   assert.ok(typeof third === "object");
   set(day(4, "12:11"));
   assert.match(shop.whyNoReturn(third, "UTC")!, /10 minutes/);
-  assert.equal(shop.whyNot(me, { id: "x", price: 141, every: null }, 141, "UTC"), "You need 1 more point for this.");
+  assert.equal(shop.whyNot(me, { id: "x", price: 141, every: null, ownerId: me }, 141, "UTC"), "You need 1 more point for this.");
 });
 
 test("streak savers: one a week, two at a time, and gone once used", (t) => {
@@ -242,4 +242,15 @@ test("a reward offered to someone else: who may do what", async (t) => {
   assert.deepEqual(said(), ["Bob: Alice has given you this."]);
   assert.ok((await bob.shop()).purchases[0].usedAt);
   assert.equal((await bob.call("POST", `${path}/return`, { timeZone: "UTC" })).status, 409);
+});
+
+test("a day for something offered is the giver's, whatever time the buyer's phone says", (t) => {
+  const { store, set } = rich(t, [1, 2, 3]);
+  const { shop, me } = store;
+  const r = shop.add(store.signIn("bob@example.com", "Bob").id, reward({ every: "day", forId: me }));
+  set(day(4, "09:50"));
+  shop.buy(randomUUID(), me, r);
+  set(day(4, "10:10"));
+  // Midnight was ten minutes ago there
+  assert.equal(shop.whyNot(me, r, r.price, "Pacific/Kiritimati"), "You can only get this once a day.");
 });

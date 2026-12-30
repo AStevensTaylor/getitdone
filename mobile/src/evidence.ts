@@ -26,8 +26,8 @@ export async function goalReached(task: Task): Promise<string> {
   const day = new Date(task.due ? Date.parse(task.due) - 1 : Date.now());
   const start = new Date(day.getFullYear(), day.getMonth(), day.getDate()), next = new Date(day.getFullYear(), day.getMonth(), day.getDate() + 1);
   if (start.getTime() > Date.now()) throw new Error(`Only the day it's due counts, so this starts ${when(start)}.`);
-  // Late steps and exercise still count, but sleep has to have ended that day
-  const end = goal.what === "sleep" ? Math.min(Date.now(), next.getTime()) : Date.now();
+  // Late steps and exercise still count, unless they'd count for the next time as well. Sleep has to have ended that day.
+  const end = goal.what === "sleep" || task.repeat ? Math.min(Date.now(), next.getTime()) : Date.now();
   const { amount = 0, problem } = await Health.count(goal.what, start.getTime(), end);
   if (problem === "unsupported") throw new Error("This phone doesn't have Health Connect.");
   if (problem === "missing") throw new Error("This needs Health Connect. Install or update it from the Play Store, then try again.");

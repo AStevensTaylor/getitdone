@@ -44,10 +44,10 @@ const server = createApp({ store, checker, vision, notifier, push, maps, auth, a
 
 // Every minute: close repeats that ran out of time, send reminders, and retry photos that waited for the model
 const tick = () => {
-  store.sweep();
-  void notifier.due();
-  void notifier.review();
-  void checker.run();
+  // One that fails doesn't stop the others, or the server
+  for (const job of [() => store.sweep(), () => notifier.due(), () => notifier.review(), () => checker.run()]) {
+    void (async () => job())().catch((e: unknown) => console.error("Every minute:", e));
+  }
 };
 tick();
 for (const task of store.timed()) notifier.timer(task);

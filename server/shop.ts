@@ -112,11 +112,13 @@ export class Shop {
   #db: DatabaseSync;
   #now: () => number;
   #stats: (userId: string, timeZone: string) => Stats;
+  #zoneOf: (userId: string) => string;
 
-  constructor(db: DatabaseSync, now: () => number, stats: (userId: string, timeZone: string) => Stats) {
+  constructor(db: DatabaseSync, now: () => number, stats: (userId: string, timeZone: string) => Stats, zoneOf: (userId: string) => string) {
     this.#db = db;
     this.#now = now;
     this.#stats = stats;
+    this.#zoneOf = zoneOf;
   }
 
   #iso(plus = 0): string {
@@ -177,7 +179,7 @@ export class Shop {
   }
 
   /** Why this can't be bought now, or null. Only sure to hold inside the transaction that buys it. */
-  whyNot(userId: string, item: Pick<Reward, "id" | "price" | "every">, shownPrice: number, timeZone: string): string | null {
+  whyNot(userId: string, item: Pick<Reward, "id" | "price" | "every" | "ownerId">, shownPrice: number, timeZone: string): string | null {
     if (item.price !== shownPrice) return `The price is ${item.price} points now.`;
     if (this.#reached(userId, item, timeZone)) return `You can only get this once a ${item.every}.`;
     if (item.id === SAVER.id && this.#held(userId, timeZone) >= SAVER.most) return `You can hold ${SAVER.most} streak savers at most.`;
@@ -185,8 +187,10 @@ export class Shop {
     return short > 0 ? `You need ${short} more ${short === 1 ? "point" : "points"} for this.` : null;
   }
 
-  #reached(userId: string, { id, every }: Pick<Reward, "id" | "every">, timeZone: string): boolean {
+  #reached(userId: string, { id, every, ownerId }: Pick<Reward, "id" | "every" | "ownerId">, timeZone: string): boolean {
     if (!every) return false;
+    // A day is the giver's, so that changing the time on the buyer's phone doesn't start another
+    if (ownerId !== userId) timeZone = this.#zoneOf(ownerId);
     return this.#db.prepare("SELECT 1 FROM purchases WHERE userId = ? AND rewardId = ? AND returnedAt IS NULL AND boughtAt >= ?").get(userId, id, periodStart(every, timeZone, this.#now())) !== undefined;
   }
 
@@ -237,12 +241,12 @@ export class Shop {
   view(userId: string, timeZone: string) {
     const saved = new Map(this.#stats(userId, timeZone).saved.map((s) => [s.saver, s.date]));
     const rewards = (this.#db.prepare("SELECT * FROM rewards WHERE ownerId = ? OR buyerId = ? ORDER BY price, name").all(userId, userId)).map((r) => this.#asReward(r));
-    const reached = (item: Pick<Reward, "id" | "every">) => this.#reached(userId, item, timeZone);
+    const reached = (item: Pick<Reward, "id" | "every" | "ownerId">) => this.#reached(userId, item, timeZone);
     const purchases = (this.#db.prepare("SELECT * FROM purchases WHERE userId = ? ORDER BY boughtAt DESC, rowid DESC").all(userId) as unknown as Array<Omit<Purchase, "savedDay">>).map((p) => ({ ...p, savedDay: saved.get(p.id) ?? null }));
     return {
       me: userId,
       balance: this.balance(userId),
-      saver: { ...SAVER, held: this.#held(userId, timeZone), reached: reached(SAVER) },
+      saver: { ...SAVER, held: this.#held(userId, timeZone), reached: reached({ ...SAVER, ownerId: userId }) },
       ideas: IDEAS,
       rewards: rewards.filter((r) => r.buyerId === userId).map((r) => ({ ...r, reached: reached(r) })),
       // Whether they've hidden it is their business

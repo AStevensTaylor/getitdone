@@ -54,7 +54,7 @@ export function Progress({ onClose, onReview }: { onClose: () => void; onReview:
             <T kind="soft">{dayName(stats.days[0]!)}</T>
             <T kind="soft">Today</T>
           </View>
-          <T kind="soft">Proving a task with a photo or by being there is worth half as much again. After its first due time, a task is worth half.</T>
+          <T kind="soft">Proving a task, with a photo for example, is worth half as much again. After its first due time, a task is worth half.</T>
         </>
       )}
     </Page>
