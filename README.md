@@ -209,7 +209,7 @@ Partners see the title, due time, who it's for, whether it's locked and the poin
 
 ### Trusting a partner
 
-Tick "I trust this partner" under your partner in Settings, and they can see how you're doing: your points, streaks and last 30 days, your open tasks and the last 50 finished ones. That includes tasks other people gave you. They still don't see notes, photos, places or the names of steps.
+Tick "I trust this partner" under your partner in Settings, and they can see how you're doing: your points, streaks and last 30 days, your open tasks and the last 50 that ended. That includes tasks other people gave you. They still don't see notes, photos, places or the names of steps.
 
 It also holds you to them. Changing or removing them, or stopping trusting them, then needs their agreement. Until they answer they stay your partner, and you can withdraw the request. There's no time limit and no other way out in the app, so pick someone who'll answer. They can step down whenever they like.
 

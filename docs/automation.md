@@ -176,13 +176,13 @@ These use the vision model, and answer with their own result instead of the list
 
 | Request | |
 |---|---|
-| `PUT settings` with `partnerId` | Pick the partner for new tasks. `partnerTrusted` lets them see your tasks and progress, and `partnerShop` lets them set up your rewards. Turning either on for a new partner, or trust on at all, only works with `forPartner` too, set to the same id |
+| `PUT settings` with `partnerId` | Pick the partner for new tasks. `partnerTrusted` lets them see your tasks and progress, and `partnerShop` lets them set up your rewards. Send `forPartner` with any of them, set to the id of the partner you mean, or `null` for nobody. Without it, neither is turned on for a new partner, and a trusted partner stays as they are |
 | `GET partners/:id` | What someone who trusts the user shows them: `stats` as in `GET stats`, and their `open` and `closed` tasks. Its own answer |
 | `POST partners/:id/agree`, `POST partners/:id/decline` | Answer what they ask: `{"asked": "..."}`, with the `askedAt` from `partnerAsks` |
 | `POST partners/:id/stepdown` | Stop being their partner. Locked tasks have their own `stepdown` |
 | `POST partners/:id/withdraw` | Take back what the user asked their own partner, whose id this is |
 
-Someone who trusts their partner can't change `partnerId` or turn `partnerTrusted` off by themselves. `PUT settings` saves the rest and turns that part into a question, which shows up in `partnerAsked` for them and `partnerAsks` for the partner. In it, `toId` is who they'd have instead: `null` for nobody, or the same partner if it's only the trust that would end.
+Someone who trusts their partner can't change `partnerId` or turn `partnerTrusted` off by themselves. With `forPartner`, `PUT settings` saves the rest and turns that part into a question, which shows up in `partnerAsked` for them and `partnerAsks` for the partner. In it, `toId` is who they'd have instead: `null` for nobody, or the same partner if it's only the trust that would end.
 
 ### An agent as a partner
 
@@ -203,7 +203,7 @@ It can't be disconnected while someone trusts it or it's the partner for a locke
 | `GET find?q=...` | Look up an address. Its own answer |
 | `DELETE tags/:id` | Remove an NFC tag |
 
-These are there for the apps, and of no use to an agent: `POST tags`, `POST challenge`, `POST device`, `GET push`, `POST push` and `DELETE push`. `GET agents`, `POST agents`, `POST agents/:id/token` and `DELETE agents/:id` are what Settings uses to connect agents, and refuse a token.
+These are there for the apps, and of no use to an agent: `POST tags`, `POST challenge` and `POST device`. `GET push`, `POST push` and `DELETE push` are for browsers, and refuse a token. `GET agents`, `POST agents`, `POST agents/:id/token` and `DELETE agents/:id` are what Settings uses to connect agents, and refuse a token.
 
 ## Telling an AI agent
 

@@ -131,6 +131,7 @@ test("only an agent of its own says where it is, and an empty token isn't one", 
   await agent(mine.token)("POST", "tasks", input({ timeZone: "Asia/Tokyo" }));
   await agent(own.token, { "x-time-zone": "Asia/Tokyo" })("GET", "tasks");
   assert.deepEqual([store.timeZone(me), store.timeZone(own.id)], ["Europe/London", "Asia/Tokyo"]);
+  assert.equal((await agent(mine.token)("POST", "push", { endpoint: "https://fcm.googleapis.com/fcm/send/x", keys: { p256dh: "p", auth: "a" } })).status, 403);
   assert.equal((await agent("", { "tailscale-user-login": "alice@example.com", host: "todo.example.ts.net" })("GET", "tasks")).status, 401);
 });
 

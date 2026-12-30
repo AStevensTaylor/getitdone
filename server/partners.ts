@@ -78,20 +78,21 @@ export class Partners {
 /**
  * The partner someone gets when they save `want`, and what they have to ask for first. Being let into the shop or
  * trusted is meant for one person, so for a new one it only counts if the request names them (`named`). So does
- * turning trust on, or a form that was open while the partner stepped down would turn it on again.
+ * turning trust on, and asking a trusted partner for something else: an older app sends back all it knows, which may be
+ * from before there was any trust.
  */
 export function partnerChange(was: PartnerSettings, want: PartnerSettings, named: unknown): { now: PartnerSettings; ask: PartnerSettings | null } {
   const { partnerId } = want;
   if (partnerId === null && !was.partnerTrusted) return { now: { partnerId, partnerTrusted: false, partnerShop: false }, ask: null };
-  const same = partnerId === was.partnerId, meant = partnerId !== null && named === partnerId;
+  const same = partnerId === was.partnerId, meant = named === partnerId;
   const next = {
     partnerId,
-    partnerTrusted: want.partnerTrusted && (meant || (same && was.partnerTrusted)),
-    partnerShop: want.partnerShop && (meant || same),
+    partnerTrusted: partnerId !== null && want.partnerTrusted && (meant || (same && was.partnerTrusted)),
+    partnerShop: partnerId !== null && want.partnerShop && (meant || same),
   };
   if (!was.partnerTrusted || (same && next.partnerTrusted)) return { now: next, ask: null };
   // Closing the shop to them needs no one's agreement
-  return { now: { partnerId: was.partnerId, partnerTrusted: true, partnerShop: same ? next.partnerShop : was.partnerShop }, ask: next };
+  return { now: { partnerId: was.partnerId, partnerTrusted: true, partnerShop: same ? next.partnerShop : was.partnerShop }, ask: meant ? next : null };
 }
 
 /** What a trusted partner sees of a task: how it's going, but not the notes, photos or places. */
@@ -110,8 +111,8 @@ export interface TrustedView {
 }
 
 /** Everything a trusted partner sees of someone. */
-export function trustedView(store: { timeZone(id: string): string; stats(id: string, timeZone: string): Stats; open(id: string): Task[]; closed(id: string, limit: number): Task[]; pointsOf(id: string): number; runOf(seriesId: string, userId: string): number }, id: string): TrustedView {
+export function trustedView(store: { timeZone(id: string): string; stats(id: string, timeZone: string): Stats; open(id: string): Task[]; ended(id: string, limit: number): Task[]; pointsOf(id: string): number; runOf(seriesId: string, userId: string): number }, id: string): TrustedView {
   const timeZone = store.timeZone(id);
   const show = (t: Task) => forTrusted(t, t.status === "open" ? pointsFor(t, Date.now()) : store.pointsOf(t.id), t.seriesId ? store.runOf(t.seriesId, t.ownerId) : 0);
-  return { id, timeZone, stats: store.stats(id, timeZone), open: store.open(id).map(show), closed: store.closed(id, 200).filter((t) => t.ownerId === id).slice(0, 50).map(show) };
+  return { id, timeZone, stats: store.stats(id, timeZone), open: store.open(id).map(show), closed: store.ended(id, 50).map(show) };
 }

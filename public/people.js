@@ -20,7 +20,7 @@ export function applyPartner(view, op) {
 
 /** What someone asks the partner they trust to agree to. */
 const askText = (ask, person) => ask.toId === ask.partnerId ? "asks to stop trusting you as their partner. You'd no longer see their tasks and progress."
-  : ask.toId ? `asks to have ${person(ask.toId)} as their partner instead of you.` : "asks to have no partner any more.";
+  : ask.toId ? `asks to have ${person(ask.toId)} as their partner instead of you${ask.trusted ? "" : `, without trusting them. They could then drop ${person(ask.toId)} without anyone agreeing`}.` : "asks to have no partner any more.";
 /** What a person's own request says, while it's waiting for an answer. */
 export const askedText = (ask, person) => `You've asked ${person(ask.partnerId)} ${ask.toId === ask.partnerId ? "to agree that you stop trusting them" : ask.toId ? `to agree to ${person(ask.toId)} as your partner` : "to agree to no longer be your partner"}. Until they do, nothing changes.`;
 

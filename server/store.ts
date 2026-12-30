@@ -643,6 +643,11 @@ export class Store {
     return rows.map((r) => this.view(asTask(r)));
   }
 
+  /** Closed tasks that were this person's to do, latest first. */
+  ended(userId: string, limit: number): Task[] {
+    return this.#db.prepare(`${SELECT_TASK} WHERE t.status <> 'open' AND t.ownerId = ? ORDER BY t.closedAt DESC LIMIT ?`).all(userId, limit).map(asTask);
+  }
+
   add(input: TaskInput, creatorId: string): Task {
     return this.#tx(() => {
       const { lockNew, maxSnooze, strictness, cameraOnly, persist } = this.settings(creatorId);
@@ -681,9 +686,9 @@ export class Store {
         seriesId = input.repeat && input.due ? this.#addSeries(input.repeat, input.due, input.timeZone) : null;
       }
       // Putting it off doesn't move its start: that's still worked out from when it was due before
-      const sameDue = !newRhythm && task.due === input.due;
+      const sameDue = task.due === input.due;
       const startDue = sameDue ? startBase(task) : input.due;
-      const opens = sameDue && task.startTime === startTime ? task.opensAt
+      const opens = sameDue && !newRhythm && task.startTime === startTime ? task.opensAt
         : opensAt(startDue, startTime, this.#zoneOfSeries(seriesId) ?? input.timeZone, newRhythm ? null : this.#lastDue(seriesId));
       this.#db
         .prepare("UPDATE tasks SET seriesId = ?, title = ?, notes = ?, due = ?, opensAt = ?, proof = ?, standard = ?, steps = ?, ownerId = ?, reminded = reminded AND due IS ?, firstDue = coalesce(firstDue, ?), place = ?, size = ?, extras = ? WHERE id = ?")

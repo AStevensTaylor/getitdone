@@ -74,7 +74,7 @@ export function TrustCard({ id, ask, onSee }: { id: string; ask: PartnerAsk | un
     <View style={[s.card, { backgroundColor: c.card, borderColor: c.line }]}>
       <T kind="name">{name}</T>
       <T kind="soft">Trusts you as their partner</T>
-      {ask && <T>{`${name} ${ask.toId === ask.partnerId ? "asks to stop trusting you as their partner. You'd no longer see their tasks and progress." : ask.toId ? `asks to have ${personName(ask.toId)} as their partner instead of you.` : "asks to have no partner any more."}`}</T>}
+      {ask && <T>{`${name} ${ask.toId === ask.partnerId ? "asks to stop trusting you as their partner. You'd no longer see their tasks and progress." : ask.toId ? `asks to have ${personName(ask.toId)} as their partner instead of you${ask.trusted ? "" : `, without trusting them. They could then drop ${personName(ask.toId)} without anyone agreeing`}.` : "asks to have no partner any more."}`}</T>}
       {!!error && <T kind="error">{error}</T>}
       {ask && (
         <View style={s.row}>

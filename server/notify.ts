@@ -171,8 +171,8 @@ export class Notifier {
     await this.#inform(partnerId, { title: "Accountability partner", body: `${this.#name(by)} trusts you as their partner. You can see their tasks and progress, and they can't change partners unless you agree.`, tag: `trust-${by}` });
   }
 
-  async partnerAsked({ userId, partnerId, toId }: PartnerAsk): Promise<void> {
-    await this.#inform(partnerId, { title: "Accountability partner", body: `${this.#name(userId)} asks ${toId === partnerId ? "to stop trusting you as" : "for you to no longer be"} their partner. Nothing changes unless you agree.`, tag: `trust-${userId}` });
+  async partnerAsked({ userId, partnerId, toId, trusted }: PartnerAsk): Promise<void> {
+    await this.#inform(partnerId, { title: "Accountability partner", body: `${this.#name(userId)} asks ${toId === partnerId ? "to stop trusting you as their partner" : toId ? `to have ${this.#name(toId)} as their partner instead of you${trusted ? "" : ", without trusting them"}` : "to have no partner any more"}. Nothing changes unless you agree.`, tag: `trust-${userId}` });
   }
 
   async partnerAnswered({ userId, partnerId }: PartnerAsk, agreed: boolean): Promise<void> {

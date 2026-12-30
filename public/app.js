@@ -184,7 +184,7 @@ function apply(view, op) {
     const { steps, timeZone: _, ...fields } = op.body;
     leave();
     task.opensAt = opensAfter(task, fields);
-    Object.assign(task, fields, { upcoming: [], place: placeOf(view, task, fields.placeId), tag: tagOf(view, task, fields.tagId), steps: steps.map((s) => task.steps.find((was) => was.id === s.id && Object.assign(was, s)) ?? { ...s, done: false, photo: null }) });
+    Object.assign(task, fields, { startDue: task.due === fields.due ? startBase(task) : fields.due, upcoming: [], place: placeOf(view, task, fields.placeId), tag: tagOf(view, task, fields.tagId), steps: steps.map((s) => task.steps.find((was) => was.id === s.id && Object.assign(was, s)) ?? { ...s, done: false, photo: null }) });
     return place(task);
   }
   const step = action === "steps" && task.steps.find((s) => s.id === sub);
@@ -230,7 +230,8 @@ function opensFrom(due, startTime) {
 const startBase = (task) => task.startDue ?? (task.snoozed ? task.firstDue : task.due);
 /** When a task can be done from after an edit. Putting it off doesn't move that. See edit() in server/store.ts. */
 function opensAfter(task, { due, repeat, startTime }) {
-  if (task.due !== due || task.repeat !== repeat) return opensFrom(due, startTime);
+  if (task.due !== due) return opensFrom(due, startTime);
+  if (task.repeat !== repeat) return opensFrom(startBase(task), startTime);
   if ((task.startTime ?? null) === (startTime ?? null)) return task.opensAt;
   const opens = opensFrom(startBase(task), startTime);
   // It may be waiting for the last run's due time, which only the server knows
@@ -1009,7 +1010,8 @@ settingsForm.onsubmit = async (event) => {
   event.preventDefault();
   const want = partnerNow();
   // Left out when it wasn't touched: the partner may have stepped down since
-  const touched = JSON.stringify(want) !== JSON.stringify(partnerWas);
+  const changed = want.partnerId !== partnerWas.partnerId ? want : Object.fromEntries(Object.entries(want).filter(([k, v]) => v !== partnerWas[k]));
+  const touched = Object.keys(changed).length > 0;
   const warning = touched && partnerWarning(want);
   if (warning && !confirm(warning)) return;
   try {
@@ -1018,7 +1020,7 @@ settingsForm.onsubmit = async (event) => {
       maxSnooze: setting("maxSnooze").value === "" ? null : Number(setting("maxSnooze").value),
       strictness: setting("strictness").value,
       cameraOnly: setting("cameraOnly").checked,
-      ...(touched ? { ...want, forPartner: want.partnerId } : {}),
+      ...(touched ? { ...changed, forPartner: want.partnerId } : {}),
       detail: setting("detail").value,
       photos: setting("photos").value,
       remindBefore: Number(setting("remindBefore").value),
@@ -1218,6 +1220,7 @@ async function showAgents(agents = null) {
   )));
 }
 $("#add-agent").onclick = () => {
+  $("#agent-title").textContent = "Connect an agent";
   agentForm.reset();
   $("#agent-fields").hidden = false;
   $("#agent-token").hidden = true;
@@ -1242,6 +1245,7 @@ agentForm.onsubmit = async (event) => {
 };
 /** Show a token, the only time it's known. */
 function showToken(token) {
+  $("#agent-title").textContent = "Access token";
   $("#agent-fields").hidden = $(".primary", agentForm).hidden = true;
   $("#agent-token").hidden = false;
   $(".cancel", agentForm).textContent = "Close";

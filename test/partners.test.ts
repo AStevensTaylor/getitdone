@@ -49,11 +49,13 @@ test("someone can only drop a partner they trust when that partner agrees", asyn
   const [alice, bob, cat] = [await person("alice"), await person("bob"), await person("cat")];
   await trust(alice, bob.id);
   // By any way of asking, with everything else saved
-  for (const change of [{ partnerId: null }, { partnerTrusted: false }, { partnerId: cat.id, partnerTrusted: true, forPartner: cat.id }]) {
+  for (const change of [{ partnerId: null, forPartner: null }, { partnerTrusted: false, forPartner: bob.id }, { partnerId: cat.id, partnerTrusted: true, forPartner: cat.id }]) {
     const { settings } = (await alice.call("PUT", "settings", { ...change, remindBefore: 15 })).data;
     assert.deepEqual([settings.partnerId, settings.partnerTrusted, settings.remindBefore], [bob.id, true, 15]);
   }
   const asked = (await alice.state()).partnerAsked;
+  // An older app sends back what it knew, which isn't asking for anything
+  assert.equal((await alice.call("PUT", "settings", { partnerId: null, partnerTrusted: false })).data.settings.partnerId, bob.id);
   assert.deepEqual([asked.toId, asked.trusted], [cat.id, true]);
   // Asking for the same again, or saving something else, leaves the question as it was
   await alice.call("PUT", "settings", { partnerId: cat.id, partnerTrusted: true, forPartner: cat.id });
@@ -78,13 +80,17 @@ test("a request can be withdrawn, and a partner can step down", async (t) => {
   const { person, trust } = await app(t);
   const [alice, bob] = [await person("alice"), await person("bob")];
   await trust(alice, bob.id);
-  await alice.call("PUT", "settings", { partnerTrusted: false });
+  await alice.call("PUT", "settings", { partnerTrusted: false, forPartner: bob.id });
+  assert.equal((await bob.state()).partnerAsks.length, 1);
   await alice.call("POST", `partners/${bob.id}/withdraw`);
   assert.deepEqual((await bob.state()).partnerAsks, []);
-  await alice.call("PUT", "settings", { partnerTrusted: false });
+  await alice.call("PUT", "settings", { partnerTrusted: false, forPartner: bob.id });
   await bob.call("POST", `partners/${alice.id}/stepdown`);
   const { settings, partnerAsked, news } = await alice.state();
   assert.deepEqual([settings.partnerId, settings.partnerTrusted, partnerAsked, news.at(-1).body], [null, false, null, "bob is no longer your partner for new tasks."]);
+  // A form that was opened before that doesn't bring them back
+  assert.equal((await alice.call("PUT", "settings", { partnerShop: true, forPartner: bob.id })).status, 409);
+  assert.equal((await alice.call("PUT", "settings", { partnerId: "", partnerTrusted: true, forPartner: "" })).status, 400);
 });
 
 test("taking the partner away in the settings doesn't free a locked task", async (t) => {
@@ -111,7 +117,7 @@ test("an agent that someone trusts can't be disconnected as a way round it", asy
   const coach = agent(renewed.token);
   assert.deepEqual((await coach("GET", `partners/${alice.id}`)).data.open, []);
   assert.equal((await coach("POST", `agents/${own.id}/token`)).status, 403);
-  await alice.call("PUT", "settings", { partnerId: null });
+  await alice.call("PUT", "settings", { partnerId: null, forPartner: null });
   await coach("POST", `partners/${alice.id}/agree`, { asked: (await alice.state()).partnerAsked.askedAt });
   assert.equal((await alice.call("DELETE", `agents/${own.id}`)).status, 200);
 });
@@ -126,11 +132,11 @@ test("trust and the shop are for the partner they were meant for", () => {
   assert.deepEqual(partnerChange(bob, trusted, "bob").now, trusted);
   // The shop can be closed to someone who's trusted
   assert.deepEqual(partnerChange(trusted, { ...trusted, partnerShop: false }, undefined), { now: { ...trusted, partnerShop: false }, ask: null });
-  assert.deepEqual(partnerChange(trusted, { ...nobody, partnerShop: true }, undefined), { now: trusted, ask: nobody });
+  assert.deepEqual(partnerChange(trusted, { ...nobody, partnerShop: true }, null), { now: trusted, ask: nobody });
 });
 
 test("a start time goes by the due time that was picked, not one it was put off to", (t) => {
-  const { store, set } = clockStore(t, "2026-03-02T08:00:00Z");
+  const { store } = clockStore(t, "2026-03-02T08:00:00Z");
   const { id } = store.add(input({ due: "2026-03-02T18:00:00.000Z", startTime: "09:00" }));
   store.snooze(id, "2026-03-04T18:00:00.000Z", store.me);
   const edited = store.edit(id, input({ due: "2026-03-10T18:00:00.000Z", startTime: "09:00" }))!;
@@ -139,5 +145,6 @@ test("a start time goes by the due time that was picked, not one it was put off 
   assert.equal(store.edit(id, input({ due: edited.due, startTime: "10:00" }))!.opensAt, "2026-03-10T10:00:00.000Z");
   store.snooze(id, "2026-03-11T18:00:00.000Z", store.me);
   assert.equal(store.edit(id, input({ due: "2026-03-11T18:00:00.000Z", startTime: "11:00" }))!.opensAt, "2026-03-10T11:00:00.000Z");
-  set("2026-03-12T08:00:00Z");
+  // It's put off, and still opens when it did once it repeats
+  assert.equal(store.edit(id, input({ due: "2026-03-11T18:00:00.000Z", startTime: "11:00", repeat: "daily" }))!.opensAt, "2026-03-10T11:00:00.000Z");
 });

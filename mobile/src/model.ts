@@ -132,7 +132,7 @@ function apply(view: State, op: Op): void {
     const { steps, timeZone: _, placeId, tagId, ...fields } = op.body as TaskBody;
     leave();
     task.opensAt = opensAfter(task, fields);
-    Object.assign(task, fields, { upcoming: [], place: placeOf(placeId, task), tag: tagOf(tagId, task), steps: steps.map((s) => ({ done: false, photo: null, ...task.steps.find((was) => was.id === s.id), ...s })) });
+    Object.assign(task, fields, { startDue: task.due === fields.due ? startBase(task) : fields.due, upcoming: [], place: placeOf(placeId, task), tag: tagOf(tagId, task), steps: steps.map((s) => ({ done: false, photo: null, ...task.steps.find((was) => was.id === s.id), ...s })) });
     put(task);
     return;
   }
@@ -157,7 +157,8 @@ function apply(view: State, op: Op): void {
 export const startBase = (t: Pick<Task, "due" | "firstDue" | "snoozed" | "startDue">) => t.startDue ?? (t.snoozed ? t.firstDue : t.due);
 /** When a task can be done from after an edit. Putting it off doesn't move that. See edit() in server/store.ts. */
 export function opensAfter(task: Pick<Task, "due" | "firstDue" | "repeat" | "snoozed" | "startTime" | "startDue" | "opensAt">, { due, repeat, startTime }: Pick<Task, "due" | "repeat" | "startTime">): string | null {
-  if (task.due !== due || task.repeat !== repeat) return opensFrom(due, startTime);
+  if (task.due !== due) return opensFrom(due, startTime);
+  if (task.repeat !== repeat) return opensFrom(startBase(task), startTime);
   if ((task.startTime ?? null) === (startTime ?? null)) return task.opensAt;
   const opens = opensFrom(startBase(task), startTime);
   // It may be waiting for the last run's due time, which only the server knows

@@ -37,7 +37,11 @@ export function Settings({ onClose, onServer }: { onClose: () => void; onServer:
     const ask = was.partnerTrusted && !(same && partnerTrusted) ? ["Ask your partner?", `${personName(was.partnerId!)} has to agree to this, as you trust them. Until then they stay your partner.`, "Ask"] as const
       : partnerTrusted && !(same && was.partnerTrusted) ? [`Trust ${personName(partnerId!)}?`, "They'll see your tasks and progress. You won't be able to change or remove them unless they agree.", "Trust"] as const : null;
     if (ask && !(await new Promise<boolean>((done) => Alert.alert(ask[0], ask[1], [{ text: "Cancel", style: "cancel", onPress: () => done(false) }, { text: ask[2], onPress: () => done(true) }], { onDismiss: () => done(false) })))) return;
-    setState(await api<State>("PUT", "settings", touched ? { ...v, forPartner: partnerId } : rest));
+    setState(await api<State>("PUT", "settings", {
+      ...rest,
+      ...(same ? {} : { partnerId }), ...(same && partnerTrusted === was.partnerTrusted ? {} : { partnerTrusted }), ...(same && partnerShop === was.partnerShop ? {} : { partnerShop }),
+      ...(touched ? { forPartner: partnerId } : {}),
+    }));
     onClose();
   });
   const update = useUpdate();

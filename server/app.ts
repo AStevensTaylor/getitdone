@@ -573,8 +573,10 @@ export function createApp({ store, checker, vision, notifier, push, maps, auth, 
         const settings = Settings.safeParse({ ...store.settings(me.id), ...change });
         if (!settings.success) throw new HttpError(400, settings.error.issues[0]!.message);
         if (change.partnerId === me.id) throw new HttpError(400, "Your partner has to be someone else.");
-        if (change.partnerId) checkPerson(settings.data.partnerId ?? undefined);
+        if (change.partnerId !== undefined) checkPerson(settings.data.partnerId ?? undefined);
         commit(() => {
+          // The form was opened before the partner stepped down, or was changed somewhere else
+          if (change.forPartner !== undefined && change.forPartner !== settings.data.partnerId) throw new HttpError(409, "Your partner has changed since you opened this. Open Settings again.");
           const { now, ask } = partnerChange(store.settings(me.id), settings.data, change.forPartner);
           setPartner(me.id, { ...settings.data, ...now });
           if (ask) {
@@ -884,13 +886,14 @@ export function createApp({ store, checker, vision, notifier, push, maps, auth, 
         return json(res, 200, store.agents.list(me.id).map(({ id, name, userId, createdAt, usedAt }) => ({ id, name, as: userId === me.id ? "me" : "itself", createdAt, usedAt })));
       }
       case "GET push":
-        return json(res, 200, { publicKey: push.publicKey });
       case "POST push":
-        store.subscribe(me.id, await readJson(req, SubscribeBody));
-        return json(res, 200, {});
       case "DELETE push":
-        store.unsubscribe((await readJson(req, UnsubscribeBody)).endpoint);
-        return json(res, 200, {});
+        // A subscription would outlast the token
+        if (agent) throw new HttpError(403, "Only a browser can get notifications.");
+        if (method === "POST") store.subscribe(me.id, await readJson(req, SubscribeBody));
+        if (method === "DELETE") store.unsubscribe((await readJson(req, UnsubscribeBody)).endpoint);
+        if (method !== "GET") return json(res, 200, {});
+        return json(res, 200, { publicKey: push.publicKey });
       default:
         throw new HttpError(404, "Not found.");
     }
