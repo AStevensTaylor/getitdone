@@ -8,6 +8,7 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.os.Build
 import android.view.View
 import android.widget.RemoteViews
 
@@ -35,8 +36,7 @@ class TaskWidget : AppWidgetProvider() {
       if (ids.isEmpty()) return
       val snapshot = Snapshot.load(context)
       for (id in ids) manager.updateAppWidget(id, draw(context, id, snapshot))
-      @Suppress("DEPRECATION") // What replaces it needs Android 12
-      manager.notifyAppWidgetViewDataChanged(ids, R.id.widget_list)
+      if (Build.VERSION.SDK_INT < 31) manager.notifyAppWidgetViewDataChanged(ids, R.id.widget_list)
       // It doesn't wake the phone: nobody is looking then
       if (snapshot.connected) alarms(context).setWindow(AlarmManager.RTC, snapshot.nextChange(System.currentTimeMillis()), WINDOW, alarm(context))
     }
@@ -55,10 +55,18 @@ class TaskWidget : AppWidgetProvider() {
       setOnClickPendingIntent(android.R.id.background, home)
       setOnClickPendingIntent(R.id.widget_add, PendingIntent.getActivity(context, 1, open(context).setData(Uri.parse("getitdone://add")), PendingIntent.FLAG_IMMUTABLE))
 
-      setRemoteAdapter(R.id.widget_list, Intent(context, TaskRows::class.java).setData(Uri.parse("widget:$id")))
+      if (Build.VERSION.SDK_INT >= 31) {
+        // Sent together with the rest. Fetched separately, an older heading can end up over newer rows.
+        val now = System.currentTimeMillis()
+        val rows = RemoteViews.RemoteCollectionItems.Builder().setHasStableIds(true).setViewTypeCount(1)
+        for (entry in snapshot.next()) rows.addItem(entry.rowId(), entry.row(context, now))
+        setRemoteAdapter(R.id.widget_list, rows.build())
+      } else {
+        setRemoteAdapter(R.id.widget_list, Intent(context, TaskRows::class.java).setData(Uri.parse("widget:$id")))
+      }
       setEmptyView(R.id.widget_list, R.id.widget_empty)
       // Each row fills in its own task, so this one has to be mutable. It names its activity, so it can't go elsewhere.
-      val mutable = if (android.os.Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_MUTABLE else 0
+      val mutable = if (Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_MUTABLE else 0
       setPendingIntentTemplate(R.id.widget_list, PendingIntent.getActivity(context, 2, open(context), PendingIntent.FLAG_UPDATE_CURRENT or mutable))
     }
 
