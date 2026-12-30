@@ -39,6 +39,7 @@ export function Settings({ onClose, onServer }: { onClose: () => void; onServer:
       <Tick label="Only accept photos taken in the app" checked={v.cameraOnly} onChange={(cameraOnly) => set({ cameraOnly })} />
       <Choice<number | null> label="Tasks can be put off" value={v.maxSnooze} onChange={(maxSnooze) => set({ maxSnooze })} options={[[0, "Not at all"], [1, "1 hour"], [3, "3 hours"], [24, "1 day"], [72, "3 days"], [168, "1 week"], [null, "As long as I like"]]} />
       <Choice label="Photo checks" value={v.strictness} onChange={(strictness) => set({ strictness })} options={[["lenient", "Lenient"], ["normal", "Normal"], ["strict", "Strict"]]} />
+      {state!.people.length > 1 && <Choice<string | null> label="Accountability partner" value={v.partnerId ?? null} onChange={(partnerId) => set({ partnerId })} options={[[null, "Nobody"], ...state!.people.filter((p) => p.id !== state!.me).map((p) => [p.id, p.name] as const)]} />}
       <T kind="heading">Planning</T>
       <Choice label="Break tasks down" value={v.detail} onChange={(detail) => set({ detail })} options={[["none", "Never, unless I ask"], ["few", "A few big steps"], ["normal", "When it helps"], ["many", "Lots of small steps"]]} />
       <Choice label="Ask for photos" value={v.photos} onChange={(photos) => set({ photos })} options={[["fewer", "As little as possible"], ["normal", "When it helps"], ["more", "Whenever possible"]]} />

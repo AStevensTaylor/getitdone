@@ -3,6 +3,7 @@
 // on top. Every change goes through the queue in outbox.js, online or not.
 
 import { setUpRewards } from "./rewards.js";
+import { applyPartner, peopleCards, peopleFields, turnText } from "/people.js";
 
 const $ = (/** @type {string} */ s, root = document) => /** @type {any} */ (root.querySelector(s));
 
@@ -157,6 +158,7 @@ function apply(view, op) {
       steps: steps.map((s) => ({ ...s, done: false, photo: null })),
     });
   }
+  if (applyPartner(view, op)) return;
   const list = [view.open, view.given, view.closed].find((l) => l.some((t) => t.id === id));
   if (!list) return;
   const task = list.find((t) => t.id === id);
@@ -180,7 +182,8 @@ function apply(view, op) {
   else if (action === "skip") close("skipped");
   else if (action === "snooze") task.due = op.body.until;
   else if (action === "handback") leave();
-  else if (action === "lock") Object.assign(task, { locked: true, unlockAt: null });
+  else if (action === "lock") Object.assign(task, { locked: true, unlockAt: null, unlockAsked: null });
+  else if (action === "unlock" && task.partnerId) task.unlockAsked ??= new Date(op.at).toISOString();
   else if (action === "unlock" && !task.unlockAt) Object.assign(task, { unlockAt: new Date(op.at + 24 * 3_600_000).toISOString(), unlockUnsent: true });
 }
 
@@ -224,6 +227,7 @@ function render() {
     else if (Date.parse(t.due) < startOfDay(1)) today.push(t);
     else later.push(t);
   }
+  const others = peopleCards({ el, change, when, person, me: state.me });
   const group = (title, tasks, draw = card) => (tasks.length ? el("section", {}, el("h2", { textContent: title }), tasks.map(draw)) : null);
   $("#main").replaceChildren(
     ...[
@@ -233,6 +237,8 @@ function render() {
       group("Any time", anytime),
       group("Coming up", later),
       group("Given to others", view.given),
+      group("People counting on you", view.counting ?? [], others.partner),
+      group("Someone else's turn", view.turns ?? [], others.turn),
       group("Finished", view.closed, (t) => closedRow(t, expanded.has(t.id))),
     ].filter((n) => n !== null),
   );
@@ -254,7 +260,7 @@ function meta(task) {
   if (task.due) parts.push(el("span", { className: late ? "late" : "", textContent: `Due ${when(task.due)}` }));
   if (task.repeat) parts.push(el("span", { textContent: `${parts.length ? ", " : ""}${REPEAT_TEXT[task.repeat]}` }));
   const who = task.ownerId !== state.me ? `For ${person(task.ownerId)}` : task.creatorId !== state.me ? `From ${person(task.creatorId)}` : null;
-  const lock = task.status === "open" && task.locked && (!task.unlockAt ? "Locked" : task.unlockUnsent && offline ? "Unlocks 24 hours after you're back online" : `Unlocks ${when(task.unlockAt)}`);
+  const lock = task.status === "open" && task.locked && (task.unlockAsked ? `Waiting for ${person(task.partnerId)} to agree to unlock it` : !task.unlockAt ? "Locked" : task.unlockUnsent && offline ? "Unlocks 24 hours after you're back online" : `Unlocks ${when(task.unlockAt)}`);
   const run = task.run > 1 && `${task.run} in a row`;
   for (const extra of [who, lock, run]) if (extra) parts.push(el("span", { textContent: `${parts.length ? ", " : ""}${parts.length ? extra[0].toLowerCase() + extra.slice(1) : extra}` }));
   return parts.length ? el("p", { className: "meta" }, parts) : null;
@@ -400,10 +406,15 @@ function card(task) {
   }
   if (mine && !busy.has(task.id) && !early && !(fixed && task.steps.some((s) => !s.done)) && (!task.after || task.after.check?.verdict === "fail")) buttons.push(button(task.steps.length ? "Redo steps" : "Break it down", () => breakDown(task)));
   const more = [];
-  if (mine && !isManaged(task)) more.push(button("Hand back", () => confirm(`Hand "${task.title}" back to ${person(task.creatorId)}?`) && change(task, "POST", `tasks/${task.id}/handback`), "quiet"));
+  if (mine && !isManaged(task) && task.rotation?.length) more.push(button("Stop taking turns", () => confirm(`Stop taking turns at "${task.title}"? It goes to the next person.`) && change(task, "POST", `tasks/${task.id}/handback`), "quiet"));
+  else if (mine && !isManaged(task)) more.push(button("Hand back", () => confirm(`Hand "${task.title}" back to ${person(task.creatorId)}?`) && change(task, "POST", `tasks/${task.id}/handback`), "quiet"));
   if (isManaged(task)) {
-    if (task.locked && !task.unlockAt) more.push(button("Unlock", () => confirm("Unlocking takes 24 hours. Until then the task stays as it is. Start now?") && change(task, "POST", `tasks/${task.id}/unlock`), "quiet"));
-    else more.push(button(task.locked ? "Keep locked" : "Lock", () => (task.locked || confirm(`Lock "${task.title}"? You won't be able to change, skip or delete it until it's done. Unlocking takes 24 hours.`)) && change(task, "POST", `tasks/${task.id}/lock`), "quiet"));
+    const partner = task.partnerId && person(task.partnerId);
+    if (partner && task.locked) more.push(task.unlockAsked
+      ? button("Withdraw request", () => change(task, "POST", `tasks/${task.id}/lock`), "quiet")
+      : button("Ask to unlock", () => confirm(`${partner} has to agree to unlock this. Until then the task stays as it is. Ask now?`) && change(task, "POST", `tasks/${task.id}/unlock`), "quiet"));
+    else if (task.locked && !task.unlockAt) more.push(button("Unlock", () => confirm("Unlocking takes 24 hours. Until then the task stays as it is. Start now?") && change(task, "POST", `tasks/${task.id}/unlock`), "quiet"));
+    else more.push(button(task.locked ? "Keep locked" : "Lock", () => (task.locked || confirm(`Lock "${task.title}"? You won't be able to change, skip or delete it until it's done. ${partner ? `Only ${partner} can agree to unlock it.` : "Unlocking takes 24 hours."}`)) && change(task, "POST", `tasks/${task.id}/lock`), "quiet"));
   }
   if (task.due && !task.locked && (isManaged(task) || task.maxSnooze !== null) && snoozes(task).length) more.push(button("Snooze", () => snooze(task), "quiet"));
   if (task.repeat && !task.locked) more.push(button("Skip", () => confirm(`Skip "${task.title}" this time?`) && change(task, "POST", `tasks/${task.id}/skip`), "quiet"));
@@ -414,6 +425,8 @@ function card(task) {
   return el("article", { className: "task" },
     el("h3", { textContent: task.title }),
     meta(task),
+    task.rotation?.length > 0 && el("p", { className: "soft", textContent: turnText(task, state.me, person) }),
+    task.partnerId && el("p", { className: "soft", textContent: `Accountability partner: ${person(task.partnerId)}` }),
     task.notes && el("p", { textContent: task.notes }),
     task.proof === "place" && el("p", { className: "soft", textContent: `Be at: ${task.place?.name}` }),
     photoProof(task) && task.standard && el("p", { className: "soft", textContent: `Photo must show: ${task.standard}` }),
@@ -652,7 +665,9 @@ const syncStandard = () => {
   const proof = field("proof").value;
   $("#standard").hidden = proof === "none" || proof === "place";
   $("#where").hidden = proof !== "place";
+  who.draw();
 };
+const who = peopleFields(form, el, () => state);
 /** The places to pick from, with the task's own even if it's no longer on the list. */
 function showPlaces(chosen) {
   const places = [...(state.places ?? [])];
@@ -704,6 +719,7 @@ function edit(original, copy = null) {
   $("#for").hidden = people.length === 0;
   setPlanPhoto(null);
   showPlaces(task?.place);
+  who.show(task, state.settings?.partnerId);
   syncStandard();
   $("#step-rows").replaceChildren(...(task?.steps ?? []).map(stepRow));
   $("#save").textContent = !original && state.settings?.lockNew ? "Save and lock" : "Save";
@@ -831,6 +847,7 @@ form.onsubmit = async (event) => {
       .filter((s) => s.title),
     timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
   };
+  who.read(body, editing);
   const before = !editing && body.proof === "before_after" ? planPhoto : null;
   editor.close();
   await change(body, editing ? "PUT" : "POST", editing ? `tasks/${editing.id}` : "tasks", body);
@@ -865,7 +882,11 @@ $("#suggest").onclick = async () => {
 const settingsForm = $("#settings form");
 const setting = (name) => settingsForm.elements.namedItem(name);
 $("#open-settings").onclick = () => {
+  const people = state.people.filter((p) => p.id !== state.me);
+  setting("partnerId").replaceChildren(new Option("Nobody", ""), ...people.map((p) => new Option(p.name, p.id)));
+  $("#usual-partner").hidden = people.length === 0;
   for (const [name, value] of Object.entries(state.settings ?? {})) {
+    if (!setting(name)) continue;
     if (typeof value === "boolean") setting(name).checked = value;
     else setting(name).value = value ?? "";
   }
@@ -883,6 +904,7 @@ settingsForm.onsubmit = async (event) => {
       maxSnooze: setting("maxSnooze").value === "" ? null : Number(setting("maxSnooze").value),
       strictness: setting("strictness").value,
       cameraOnly: setting("cameraOnly").checked,
+      partnerId: setting("partnerId").value || null,
       detail: setting("detail").value,
       photos: setting("photos").value,
       remindBefore: Number(setting("remindBefore").value),

@@ -14,6 +14,8 @@ A to-do list that checks your work. One small server holds your tasks and photos
 - **Steps**: "Break it down" splits a task into a checklist. With a before photo, or a finished photo that failed, the steps are about what's in the picture. Any step can ask for its own photo, which has to pass before the task can be finished.
 - **Locked tasks**: a locked task can't be changed, skipped or deleted, only done. Unlocking takes 24 hours.
 - **Several people**: everyone has their own list, and can give tasks to others.
+- **Accountability partners**: someone who's told when you miss a locked task, and has to agree before it can be unlocked.
+- **Taking turns**: a repeating task can go round a few people. Doing it passes it to the next.
 - **Works offline**: carry on without a connection, photos included. Changes go out when you're back.
 - **Rewards**: spend the points you've earned on treats you set yourself, or offer some to others.
 - **Reminders**: a notification when something is due, when you're given a task, or when a slow photo check finishes.
@@ -150,6 +152,20 @@ Save places under Settings by moving a map under the pin, searching for an addre
 ## Giving tasks to others
 
 Pick a person under "For". They do the task; only you can change, lock or delete it. They can hand it back. Nobody else sees the task or its photos. A task with photos can't move to someone else.
+
+## Accountability partners
+
+Pick a partner for a task, or for all new ones under Settings. It can't be someone who does the task or gave it. Once the task is locked, they're told if a repeating one is missed, or if any other is a day overdue. Unlocking it then needs their agreement instead of 24 hours. Until they answer it stays locked, though it can always be done, and you can withdraw the request.
+
+Partners see the title, due time, who it's for, whether it's locked and the points, under "People counting on you". They don't see notes, photos, steps or places. They can step down at any time, and unlocking takes 24 hours from then on. You can't change the partner of a locked task.
+
+## Taking turns
+
+Tick who takes turns when you add or edit a repeating task. It starts with the person under "For". Doing it passes the next one on. If it's missed or skipped, the next one is still theirs. Work that was done in time but arrives late still passes the turn on, unless they've started the next one or someone has done a later one.
+
+Whoever is next is told, and the others see whose turn it is. Photos of earlier runs stay with whoever took them and the person who gave the task. Each person has their own count of times in a row. Someone who was given the task can stop taking turns when it's their turn, instead of handing it back.
+
+News for partners and about turns is sent by the web app's reminders, not the Android app's.
 
 ## Working offline
 

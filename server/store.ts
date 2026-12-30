@@ -8,6 +8,7 @@ import type { DeviceKey } from "./attestation.ts";
 import { NO_EXTRAS, withExtras, type ExtraInput, type Extras, type Tag } from "./extras.ts";
 import type { CheckIn, Place } from "./place.ts";
 import type { Signature, Source } from "./signature.ts";
+import { nextTurn } from "./people.ts";
 import { graceMs, nextDue, type Repeat } from "./schedule.ts";
 import { pointsFor, summarise, type Result, type Size, type Stats } from "./stats.ts";
 import { Settings, type TaskRules } from "./settings.ts";
@@ -99,6 +100,8 @@ export interface Task extends Omit<TaskInput, "id" | "timeZone" | "steps" | "own
   locked: boolean;
   /** When a lock that's on its way out ends. */
   unlockAt: string | null;
+  /** When its partner was asked to agree to unlock it, if they haven't answered. */
+  unlockAsked: string | null;
   /** A repeating task can't be done before this: the due time of the one before it. */
   opensAt: string | null;
   status: Status;
@@ -167,7 +170,7 @@ CREATE TABLE IF NOT EXISTS tasks (
   title TEXT NOT NULL, notes TEXT NOT NULL, due TEXT, opensAt TEXT, proof TEXT NOT NULL, standard TEXT NOT NULL,
   status TEXT NOT NULL DEFAULT 'open', createdAt TEXT NOT NULL, closedAt TEXT, steps TEXT NOT NULL DEFAULT '[]',
   ownerId TEXT, creatorId TEXT, reminded INTEGER NOT NULL DEFAULT 0,
-  locked INTEGER NOT NULL DEFAULT 0, unlockAt TEXT,
+  locked INTEGER NOT NULL DEFAULT 0, unlockAt TEXT, unlockAsked TEXT, partnerTold TEXT, turnNews TEXT,
   place TEXT, checkIn TEXT, size TEXT NOT NULL DEFAULT 'small', snoozed INTEGER NOT NULL DEFAULT 0,
   firstDue TEXT, maxSnooze INTEGER, strictness TEXT NOT NULL DEFAULT 'normal', cameraOnly INTEGER NOT NULL DEFAULT 0,
   extras TEXT NOT NULL DEFAULT '{}'
@@ -191,7 +194,7 @@ CREATE INDEX IF NOT EXISTS checks_photo ON checks(photoId);
 const SELECT_TASK = "SELECT t.*, s.repeat FROM tasks t LEFT JOIN series s ON s.id = t.seriesId";
 
 const asTask = (row: unknown): Task => {
-  const { reminded: _, extras, ...r } = row as Omit<Task, "steps" | "locked" | "cameraOnly" | "place" | "checkIn" | keyof Extras> & { extras: string; steps: string; place: string | null; checkIn: string | null; reminded: number; locked: number; cameraOnly: number };
+  const { reminded: _, partnerTold: _p, turnNews: _t, extras, ...r } = row as Omit<Task, "steps" | "locked" | "cameraOnly" | "place" | "checkIn" | keyof Extras> & { extras: string; steps: string; place: string | null; checkIn: string | null; reminded: number; partnerTold: string | null; turnNews: string | null; locked: number; cameraOnly: number };
   return { ...r, ...NO_EXTRAS, ...(JSON.parse(extras) as Partial<Extras>), locked: r.locked === 1, cameraOnly: r.cameraOnly === 1, place: r.place ? (JSON.parse(r.place) as Place) : null, checkIn: r.checkIn ? (JSON.parse(r.checkIn) as CheckIn) : null, steps: JSON.parse(r.steps) as Step[] };
 };
 const newStep = ({ id, title, needsPhoto }: StepInput, fromPhoto = false): Step => ({ id: id ?? randomUUID(), title, needsPhoto, done: false, fromPhoto });
@@ -244,6 +247,10 @@ export class Store {
     this.#addColumn("tasks", "size", "TEXT NOT NULL DEFAULT 'small'");
     this.#addColumn("tasks", "snoozed", "INTEGER NOT NULL DEFAULT 0");
     this.#addColumn("tasks", "extras", "TEXT NOT NULL DEFAULT '{}'");
+    this.#addColumn("tasks", "unlockAsked", "TEXT");
+    // The due time its partner was told it was missed at, and what to tell whoever has the turn
+    this.#addColumn("tasks", "partnerTold", "TEXT");
+    this.#addColumn("tasks", "turnNews", "TEXT");
     this.#now = now;
     this.shop = new Shop(this.#db, now, (userId, timeZone) => this.stats(userId, timeZone));
     // Tasks closed before there were points
@@ -268,9 +275,9 @@ export class Store {
     return (this.#db.prepare("SELECT points FROM results WHERE taskId = ?").get(taskId) as { points: number } | undefined)?.points ?? 0;
   }
 
-  /** How many times in a row a repeating task was done. Skipping neither counts nor breaks it. */
-  runOf(seriesId: string): number {
-    const rows = this.#db.prepare("SELECT status FROM results WHERE seriesId = ? AND status <> 'skipped' ORDER BY due DESC").all(seriesId) as Array<{ status: string }>;
+  /** How many times in a row this person did a repeating task, others' turns aside. Skipping neither counts nor breaks it. */
+  runOf(seriesId: string, userId: string): number {
+    const rows = this.#db.prepare("SELECT status FROM results WHERE seriesId = ? AND userId = ? AND status <> 'skipped' ORDER BY due DESC").all(seriesId, userId) as Array<{ status: string }>;
     const missed = rows.findIndex((r) => r.status === "missed");
     return missed === -1 ? rows.length : missed;
   }
@@ -501,7 +508,82 @@ export class Store {
 
   /** Lock an open task, for good or until `unlockAt`. */
   lock(id: string, unlockAt: string | null = null): void {
-    this.#db.prepare("UPDATE tasks SET locked = 1, unlockAt = ? WHERE id = ? AND status = 'open'").run(unlockAt, id);
+    this.#db.prepare("UPDATE tasks SET locked = 1, unlockAt = ?, unlockAsked = NULL WHERE id = ? AND status = 'open'").run(unlockAt, id);
+  }
+
+  /** Note that a locked task's partner was asked to unlock it. */
+  askUnlock(id: string): void {
+    this.#db.prepare("UPDATE tasks SET unlockAsked = ? WHERE id = ? AND status = 'open'").run(this.#iso(), id);
+  }
+
+  unlock(id: string): void {
+    this.#db.prepare("UPDATE tasks SET locked = 0, unlockAt = NULL, unlockAsked = NULL WHERE id = ? AND status = 'open'").run(id);
+  }
+
+  /** Open tasks this person is the partner for, those with a question for them first. */
+  partnered(userId: string): Task[] {
+    return this.#db.prepare(`${SELECT_TASK} WHERE t.status = 'open' AND t.extras ->> 'partnerId' = ? ORDER BY t.unlockAsked IS NULL, t.due IS NULL, t.due, t.createdAt`).all(userId).map(asTask);
+  }
+
+  /** Open tasks this person takes turns at, when it's someone else's turn. Leaves out those they gave, which they see in full. */
+  othersTurns(userId: string): Task[] {
+    return this.#db
+      .prepare(`${SELECT_TASK} WHERE t.status = 'open' AND t.ownerId <> ?1 AND t.creatorId <> ?1 AND EXISTS (SELECT 1 FROM json_each(t.extras, '$.rotation') r WHERE r.value = ?1) ORDER BY t.due`)
+      .all(userId)
+      .map(asTask);
+  }
+
+  /** Make it someone's turn at an open task, and have them told. */
+  #giveTurn(id: string, userId: string): void {
+    this.#db.prepare("UPDATE tasks SET ownerId = ?, reminded = 0, turnNews = 'turn' WHERE id = ?").run(userId, id);
+  }
+
+  /** Take someone out of the turns at a task. Their turn goes to the next person, and the last one left keeps the task. */
+  leaveTurns(id: string, userId: string): void {
+    this.#tx(() => {
+      const task = this.get(id)!;
+      const rotation = task.rotation.filter((p) => p !== userId);
+      if (task.ownerId === userId) this.#giveTurn(id, nextTurn(task));
+      this.setExtras(id, { rotation: rotation.length > 1 ? rotation : [] });
+    });
+  }
+
+  /**
+   * A run that was closed as missed turns out to have been done in time, so the one after it is the next person's. Not
+   * when a later one was done, as that has passed the turn on already, or when they've started on this one too.
+   */
+  #passLate(task: Task): void {
+    const run = task.seriesId ? this.openRun(task.seriesId) : null;
+    if (!run || run.ownerId !== task.ownerId || nextTurn(run) === run.ownerId) return;
+    if (this.#db.prepare("SELECT 1 FROM results WHERE seriesId = ? AND status = 'done' AND due > ?").get(task.seriesId, task.firstDue)) return;
+    if (this.hasPhotos(run.id) || run.steps.some((s) => s.done)) return;
+    this.#giveTurn(run.id, nextTurn(run));
+  }
+
+  /** People to tell whose turn it is, each given out once. "again": the last run wasn't done, so it's still theirs. */
+  takeTurns(): Array<{ task: Task; news: "turn" | "again" }> {
+    return this.#tx(() => {
+      const rows = this.#db.prepare(`${SELECT_TASK} WHERE t.status = 'open' AND t.turnNews IS NOT NULL`).all();
+      this.#db.exec("UPDATE tasks SET turnNews = NULL WHERE turnNews IS NOT NULL");
+      return rows.map((r) => ({ task: asTask(r), news: (r as unknown as { turnNews: "turn" | "again" }).turnNews }));
+    });
+  }
+
+  /**
+   * Locked tasks whose partner is to be told they were missed, each given out once: repeating ones closed as missed,
+   * and others a day after they were due. A photo that's still to be judged may yet show it was done.
+   */
+  takeMissed(): Task[] {
+    return this.#tx(() => {
+      const waiting = new Set(this.waitingPhotos().filter((p) => p.kind !== "before").map((p) => p.taskId));
+      const rows = this.#db
+        .prepare(`${SELECT_TASK} WHERE t.locked = 1 AND t.extras ->> 'partnerId' IS NOT NULL AND t.partnerTold IS NOT t.due AND (t.status = 'missed' OR (t.status = 'open' AND t.seriesId IS NULL AND t.due <= ?))`)
+        .all(new Date(this.#now() - 24 * 3_600_000).toISOString())
+        .map(asTask)
+        .filter((t) => !waiting.has(t.id));
+      for (const t of rows) this.#db.prepare("UPDATE tasks SET partnerTold = due WHERE id = ?").run(t.id);
+      return rows;
+    });
   }
 
   /** End the locks whose time has come. */
@@ -578,8 +660,10 @@ export class Store {
         const s = this.#db.prepare("SELECT start, timeZone, repeat FROM series WHERE id = ?").get(task.seriesId) as { start: string; timeZone: string; repeat: Repeat };
         // The next one that can still be done: runs that went by meanwhile are not piled up
         const due = nextDue(s.start, s.timeZone, s.repeat, Math.max(Date.parse(task.due), at, this.#now() - graceMs(s.repeat)));
-        this.#insert({ ...task, id: randomUUID(), due, opensAt: task.due, evidence: null, steps: task.steps.filter((s) => !s.fromPhoto).map((s) => newStep({ ...s, id: undefined })) });
-      }
+        const next = this.#insert({ ...task, ownerId: status === "done" ? nextTurn(task) : task.ownerId, id: randomUUID(), due, opensAt: task.due, evidence: null, steps: task.steps.filter((s) => !s.fromPhoto).map((s) => newStep({ ...s, id: undefined })) });
+        // A question to its partner is still open too
+        this.#db.prepare("UPDATE tasks SET unlockAsked = ?, turnNews = ? WHERE id = ?").run(task.unlockAsked, task.rotation.length ? (status === "done" ? "turn" : "again") : null, next.id);
+      } else if (task.status === "missed" && status === "done") this.#passLate(task);
       return true;
     });
   }

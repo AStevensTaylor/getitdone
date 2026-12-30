@@ -70,6 +70,15 @@
         </select>
       </label>
     </div>
+    <fieldset id="turns">
+      <legend>Take turns with (optional), in the order you tick them</legend>
+      <div></div>
+      <p class="soft" role="status"></p>
+    </fieldset>
+    <div id="partner">
+      <label>Accountability partner <select name="partnerId"></select></label>
+      <p class="soft">Once it's locked, they're told if it's missed, and have to agree before it can be unlocked. They don't see notes, photos, steps or places.</p>
+    </div>
     <label>How big is it?
       <select name="size">
         <option value="tiny">Tiny, under 5 minutes: 10 points</option>
@@ -205,6 +214,7 @@
         </select>
       </label>
       <label class="choice"><input type="checkbox" name="cameraOnly"> <span>Only accept photos taken in the app</span></label>
+      <label id="usual-partner">Accountability partner <select name="partnerId"></select></label>
     </fieldset>
     <fieldset>
       <legend><b>Planning</b></legend>

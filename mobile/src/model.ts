@@ -28,14 +28,20 @@ export interface Task extends Extras {
   id: string; title: string; notes: string; due: string | null; firstDue: string | null; latestDue: string | null; repeat: Repeat | null;
   size: Size; proof: Proof; standard: string; place: Place | null; ownerId: string; creatorId: string;
   status: "open" | "done" | "missed" | "skipped"; opensAt: string | null; closedAt: string | null;
-  locked: boolean; unlockAt: string | null; maxSnooze: number | null; strictness: string; cameraOnly: boolean;
+  locked: boolean; unlockAt: string | null; unlockAsked?: string | null; maxSnooze: number | null; strictness: string; cameraOnly: boolean;
   steps: Step[]; before: Photo | null; after: Photo | null; points: number; run: number; snoozed: number;
 }
 export interface Settings {
   lockNew: boolean; maxSnooze: number | null; strictness: string; cameraOnly: boolean; detail: string; photos: string; remindBefore: number;
   persist: "none" | "locked" | "all"; partnerId: string | null;
 }
+/** Someone else's task that this person is the partner for. */
+export interface PartnerTask extends Pick<Task, "id" | "title" | "due" | "ownerId" | "creatorId" | "locked" | "points"> { unlockAsked: string | null }
+/** A task this person takes turns at, when it's someone else's turn. */
+export type OthersTurn = Pick<Task, "id" | "title" | "due" | "ownerId" | "rotation">;
 export interface State {
+  /** Not there in a list kept from before the server sent them. */
+  counting?: PartnerTask[]; turns?: OthersTurn[];
   me: string; people: Array<{ id: string; name: string }>; settings: Settings; places: Place[];
   open: Task[]; given: Task[]; closed: Task[]; problem: string | null;
   /** Points left to spend, and how many rewards others are waiting for. Older servers leave them out. */
@@ -43,7 +49,7 @@ export interface State {
 }
 export interface TaskBody extends Partial<ExtraInput> {
   id: string; title: string; notes: string; due: string | null; repeat: Repeat | null; size: Size; proof: Proof; standard: string;
-  placeId: string | null; ownerId: string; timeZone: string; steps: Array<Pick<Step, "id" | "title" | "needsPhoto" | "fromPhoto">>;
+  placeId: string | null; ownerId?: string; timeZone: string; steps: Array<Pick<Step, "id" | "title" | "needsPhoto" | "fromPhoto">>;
 }
 /** A change on its way to the server. */
 export interface Op {
@@ -75,10 +81,14 @@ function apply(view: State, op: Op): void {
     const { steps, timeZone: _, placeId, ...fields } = op.body as TaskBody;
     const { lockNew, maxSnooze, strictness, cameraOnly } = view.settings;
     put({
-      ...NO_EXTRAS, ...fields, firstDue: fields.due, latestDue: null, place: placeOf(placeId, null), creatorId: view.me, status: "open", opensAt: null, closedAt: null,
+      ...NO_EXTRAS, ...fields, ownerId: fields.ownerId ?? view.me, firstDue: fields.due, latestDue: null, place: placeOf(placeId, null), creatorId: view.me, status: "open", opensAt: null, closedAt: null,
       locked: lockNew, unlockAt: null, maxSnooze, strictness, cameraOnly, before: null, after: null, points: 0, run: 0, snoozed: 0,
       steps: steps.map((s) => ({ ...s, done: false, photo: null })),
     });
+    return;
+  }
+  if (action === "agree" || action === "decline" || action === "stepdown") {
+    view.counting = view.counting?.flatMap((t) => (t.id !== id ? [t] : action === "stepdown" ? [] : [{ ...t, unlockAsked: null, locked: action === "decline" }])) ?? [];
     return;
   }
   const list = [view.open, view.given, view.closed].find((l) => l.some((t) => t.id === id));
@@ -106,7 +116,8 @@ function apply(view: State, op: Op): void {
   else if (action === "skip") close("skipped");
   else if (action === "snooze") task.due = (op.body as { until: string }).until;
   else if (action === "handback") leave();
-  else if (action === "lock") Object.assign(task, { locked: true, unlockAt: null });
+  else if (action === "lock") Object.assign(task, { locked: true, unlockAt: null, unlockAsked: null });
+  else if (action === "unlock" && task.partnerId) task.unlockAsked ??= new Date(op.at).toISOString();
   else if (action === "unlock") task.unlockAt ??= new Date(op.at + 24 * 3_600_000).toISOString();
 }
 

@@ -13,6 +13,7 @@ import { isSigned, SOURCES, type Signature, type Source } from "./signature.ts";
 import { NotAttested, verifyDevice } from "./attestation.ts";
 import { MapUnavailable, type Maps } from "./map.ts";
 import { CheckInBody, metresBetween, notThere, PlaceBody, type Place } from "./place.ts";
+import { forPartner, forTurn, nextTurn, peopleFor, PeopleProblem } from "./people.ts";
 import { isTimeZone, REPEATS } from "./schedule.ts";
 import { SIZES } from "./stats.ts";
 import { Settings } from "./settings.ts";
@@ -67,6 +68,8 @@ const PlanBody = z
   })
   .refine((p) => p.description || p.photo, "What needs doing?");
 const SnoozeBody = z.object({ until: z.iso.datetime({ offset: true }).transform((d) => new Date(d).toISOString()) });
+/** Names the request it answers, as that may have been withdrawn and made anew while the partner was offline. */
+const AnswerBody = z.object({ asked: z.string() });
 const TickBody = z.object({ done: z.boolean() });
 const SubscribeBody = z.object({
   endpoint: z.string().max(2000).refine(isPushEndpoint, "This browser's push service isn't supported."),
@@ -82,6 +85,7 @@ const FILES: Record<string, [path: string, type: string]> = {
   "/manifest.webmanifest": ["public/manifest.webmanifest", "application/manifest+json"],
   "/outbox.js": ["public/outbox.js", "text/javascript; charset=utf-8"],
   "/rewards.js": ["public/rewards.js", "text/javascript; charset=utf-8"],
+  "/people.js": ["public/people.js", "text/javascript; charset=utf-8"],
   "/sw.js": ["public/sw.js", "text/javascript; charset=utf-8"],
   "/map.html": ["public/map.html", "text/html; charset=utf-8"],
   "/map.css": ["public/map.css", "text/css; charset=utf-8"],
@@ -169,8 +173,8 @@ export function createApp({ store, checker, vision, notifier, push, maps, auth, 
   const list = (me: User) => {
     const people = store.users().map(({ id, name }) => ({ id, name }));
     // Whoever gets a task learns the name of the place, but not where someone else's home is
-    const withLimit = (t: TaskView) => ({ ...t, latestDue: store.latestDue(t), points: t.status === "done" ? store.pointsOf(t.id) : 0, run: t.seriesId ? store.runOf(t.seriesId) : 0, place: t.place && (t.creatorId === me.id ? t.place : { id: t.place.id, name: t.place.name }) });
-    return { me: me.id, people, settings: store.settings(me.id), places: store.places(me.id), open: store.open(me.id).map(withLimit), given: store.given(me.id).map(withLimit), closed: store.closed(me.id, 50).map(withLimit), problem: checker.problem, balance: store.shop.balance(me.id), toGive: store.shop.toGive(me.id).length };
+    const withLimit = (t: TaskView) => ({ ...t, latestDue: store.latestDue(t), points: t.status === "done" ? store.pointsOf(t.id) : 0, run: t.seriesId ? store.runOf(t.seriesId, t.ownerId) : 0, place: t.place && (t.creatorId === me.id ? t.place : { id: t.place.id, name: t.place.name }) });
+    return { me: me.id, people, settings: store.settings(me.id), places: store.places(me.id), open: store.open(me.id).map(withLimit), given: store.given(me.id).map(withLimit), counting: store.partnered(me.id).map(forPartner), turns: store.othersTurns(me.id).map(forTurn), closed: store.closed(me.id, 50).map(withLimit), problem: checker.problem, balance: store.shop.balance(me.id), toGive: store.shop.toGive(me.id).length };
   };
 
   /** A reward this person offers or can buy. To anyone else it doesn't exist. */
@@ -246,6 +250,17 @@ export function createApp({ store, checker, vision, notifier, push, maps, auth, 
 
   const checkPerson = (id: string | undefined) => {
     if (id !== undefined && !store.user(id)) throw new HttpError(400, "That person hasn't used the app yet.");
+  };
+
+  const checkPeople = (input: TaskInput) => [input.ownerId, input.partnerId ?? undefined, ...(input.rotation ?? [])].forEach(checkPerson);
+
+  /** A task this person is the partner for, or its open run if that one has closed since. */
+  const partnerTask = (me: User, id: string): Task => {
+    const found = store.get(id);
+    const task = found && found.status !== "open" && found.seriesId ? store.openRun(found.seriesId) : found;
+    if (task?.partnerId !== me.id) throw new HttpError(404, "That task is gone.");
+    if (task.status !== "open") throw new HttpError(409, "That task is already closed.");
+    return task;
   };
 
   type Commit = (fn: () => void) => void;
@@ -324,6 +339,8 @@ export function createApp({ store, checker, vision, notifier, push, maps, auth, 
     // Browsers won't let another site send this header, so a page elsewhere can't act on the app
     if (method !== "GET" && req.headers["x-getitdone"] !== "1") throw new HttpError(403, "Missing the app's header.");
     store.sweep();
+    // Before anyone can delete a run that was just missed
+    void notifier.news();
     const who = identify(req, auth);
     if (!who) throw new HttpError(401, auth === "tailscale" ? "Open the app at its Tailscale address, from a device signed in to Tailscale." : "Open the app at http://localhost.");
     const me = store.signIn(who.login, who.name);
@@ -362,24 +379,25 @@ export function createApp({ store, checker, vision, notifier, push, maps, auth, 
         break;
       case "POST tasks": {
         const input = await readJson(req, TaskBody);
-        checkPerson(input.ownerId);
+        checkPeople(input);
         commit(() => {
           if (input.id && store.get(input.id)) throw new HttpError(409, "That task has been added already.");
-          void notifier.given(store.add({ ...input, place: findPlace(me, input) }, me.id));
+          void notifier.given(store.add({ ...input, ...peopleFor(input, me.id, null, store.settings(me.id).partnerId), place: findPlace(me, input) }, me.id));
         });
         break;
       }
       case "PUT tasks/:id": {
         const input = await readJson(req, TaskBody);
-        checkPerson(input.ownerId);
+        checkPeople(input);
         commit(() => {
           const before = openTask(me, id!, at);
           if (before.creatorId !== me.id) throw new HttpError(403, "Only the person who gave this task can change it.");
           checkUnlocked(before);
-          const moved = input.ownerId !== undefined && input.ownerId !== before.ownerId;
+          const people = peopleFor(input, me.id, before, null);
+          const moved = people.ownerId !== before.ownerId;
           // Photos stay between the two people they were taken for
           if (moved && store.hasPhotos(before.id)) throw new HttpError(409, "This task has photos already, so it can't move to someone else.");
-          const change = forRun({ ...input, place: findPlace(me, input, before) }, anyTask(me, id!), before);
+          const change = forRun({ ...input, ...people, place: findPlace(me, input, before) }, anyTask(me, id!), before);
           checkDue(before, change.due);
           const task = store.edit(before.id, change);
           if (!task) throw new HttpError(409, "That task is already closed.");
@@ -410,7 +428,35 @@ export function createApp({ store, checker, vision, notifier, push, maps, auth, 
           // Locking again takes back a request to unlock. Asking to unlock again doesn't start the wait over. The wait
           // runs from now, not from `at`, which a changed clock could put in the past.
           if (action === "lock") store.lock(task.id);
+          else if (task.locked && task.partnerId) {
+            // It's up to the partner, however long they take. Asking again doesn't send it again
+            if (task.unlockAsked) return;
+            store.askUnlock(task.id);
+            void notifier.unlockAsked(task);
+          }
           else if (task.locked && !task.unlockAt) store.lock(task.id, new Date(Date.now() + UNLOCK_MS).toISOString());
+        });
+        break;
+      }
+      case "POST tasks/:id/agree":
+      case "POST tasks/:id/decline": {
+        const { asked } = await readJson(req, AnswerBody);
+        commit(() => {
+          const task = partnerTask(me, id!);
+          if (task.unlockAsked !== asked) throw new HttpError(409, "They're no longer asking for this.");
+          if (action === "agree") store.unlock(task.id);
+          else store.lock(task.id);
+          void notifier.unlockAnswered(task, action === "agree");
+        });
+        break;
+      }
+      case "POST tasks/:id/stepdown": {
+        commit(() => {
+          const task = partnerTask(me, id!);
+          store.setExtras(task.id, { partnerId: null });
+          // The person has asked already, so their day starts now
+          if (task.unlockAsked) store.lock(task.id, new Date(Date.now() + UNLOCK_MS).toISOString());
+          void notifier.steppedDown(task);
         });
         break;
       }
@@ -434,6 +480,8 @@ export function createApp({ store, checker, vision, notifier, push, maps, auth, 
         const change = await readJson(req, z.record(z.string(), z.unknown()));
         const settings = Settings.safeParse({ ...store.settings(me.id), ...change });
         if (!settings.success) throw new HttpError(400, settings.error.issues[0]!.message);
+        if (change.partnerId === me.id) throw new HttpError(400, "Your partner has to be someone else.");
+        if (change.partnerId) checkPerson(settings.data.partnerId ?? undefined);
         commit(() => store.saveSettings(me.id, settings.data));
         break;
       }
@@ -441,6 +489,13 @@ export function createApp({ store, checker, vision, notifier, push, maps, auth, 
         commit(() => {
           const task = myTask(me, openTask(me, id!, at).id);
           if (task.creatorId === me.id) throw new HttpError(409, "This is your own task.");
+          if (task.rotation.length) {
+            // There's no one to hand it back to, so they leave the turns instead
+            if (store.hasPhotos(task.id) && nextTurn(task) !== task.creatorId) throw new HttpError(409, "This one has photos already, so it can't move to someone else. Finish it first.");
+            store.leaveTurns(task.id, me.id);
+            void notifier.leftTurns(task, me.id);
+            return;
+          }
           store.handBack(task.id);
           void notifier.handedBack(task, me.id);
         });
@@ -636,6 +691,7 @@ export function createApp({ store, checker, vision, notifier, push, maps, auth, 
       default:
         throw new HttpError(404, "Not found.");
     }
+    if (method !== "GET") void notifier.news(me.id);
     json(res, 200, list(me));
   }
 
@@ -647,7 +703,7 @@ export function createApp({ store, checker, vision, notifier, push, maps, auth, 
 
     if (path.startsWith("/api/")) {
       api(req, res, path).catch((e: unknown) => {
-        const status = e instanceof HttpError ? e.status : e instanceof VisionUnavailable || e instanceof NoAnswer || e instanceof MapUnavailable ? 503 : 500;
+        const status = e instanceof HttpError ? e.status : e instanceof PeopleProblem ? 400 : e instanceof VisionUnavailable || e instanceof NoAnswer || e instanceof MapUnavailable ? 503 : 500;
         if (status === 500) console.error(e);
         if (res.headersSent) return void res.destroy();
         // The rest of a refused upload is never read, so this connection can't be reused

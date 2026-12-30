@@ -7,6 +7,7 @@ import { Card, ClosedRow, type Actions } from "./Card";
 import { connect, dismissProblems, sendPhoto, sync, useData } from "./data";
 import { Editor } from "./Editor";
 import { photoProof, time, type Task } from "./model";
+import { OthersTurnCard, PartnerCard } from "./People";
 import { Progress } from "./Progress";
 import { Rewards } from "./Rewards";
 import { Settings } from "./Settings";
@@ -84,7 +85,7 @@ function Home({ onServer }: { onServer: () => void }) {
   }, [pause]);
 
   const actions = useMemo<Actions>(() => ({ edit: setEditing, duplicate: setCopying, take: (task, slot, title) => setShot({ task, slot, title }) }), []);
-  const { open, given, closed } = view!;
+  const { open, given, closed, counting = [], turns = [] } = view!;
   const now = Date.now(), tonight = startOfDay(1);
   const groups: Array<[string, Task[]]> = [
     ["Overdue", open.filter((t) => time(t.due) < now)],
@@ -127,6 +128,10 @@ function Home({ onServer }: { onServer: () => void }) {
             {tasks.map((t) => <Card key={t.id} task={t} actions={actions} />)}
           </View>
         ))}
+        {counting.length > 0 && <T kind="heading">People counting on you</T>}
+        {counting.map((t) => <PartnerCard key={t.id} task={t} />)}
+        {turns.length > 0 && <T kind="heading">Someone else's turn</T>}
+        {turns.map((t) => <OthersTurnCard key={t.id} task={t} />)}
         {closed.length > 0 && <T kind="heading">Finished</T>}
         {closed.map((t) => <ClosedRow key={t.id} task={t} actions={actions} />)}
         <View style={[s.row, { justifyContent: "center", marginTop: 24 }]}>

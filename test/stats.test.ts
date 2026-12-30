@@ -38,11 +38,11 @@ test("a task earns points once, keeps them when deleted, and counts its run", (t
   const second = store.open()[0]!;
   assert.equal(second.size, "medium");
   store.finish(second.id, "done");
-  assert.equal(store.runOf(first.seriesId!), 2);
+  assert.equal(store.runOf(first.seriesId!, store.me), 2);
   store.remove(first.id);
   assert.equal(store.stats(store.me, "UTC").points, 60);
   set("2026-01-08T10:00:00Z");
   store.sweep();
-  assert.equal(store.runOf(first.seriesId!), 0);
+  assert.equal(store.runOf(first.seriesId!, store.me), 0);
   assert.equal(store.stats(store.me, "UTC").missed, 1);
 });
