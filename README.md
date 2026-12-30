@@ -7,6 +7,7 @@ A to-do list that checks your work. One small server holds your tasks and photos
 - **Say it in your own words**: "clean the kitchen properly every Sunday evening" becomes a task with a due time, repeats, steps and the right check. Add a photo of how it looks now, and the steps are about what's in it. You see it all before it's saved.
 - **One-off tasks**, with or without a due time. They stay on the list, overdue, until you deal with them.
 - **Repeating tasks**: every day, weekday, week, two weeks or month. Finishing, skipping or missing one adds the next.
+- **Start times**: give a task a time it can't be done before, such as 06:00 for brushing your teeth by 09:00. It waits under "Coming up" until then, each time it repeats.
 - **Duplicating**: start a new task from any other, finished ones included, and change what's different before saving.
 - **Photo checks**: a vision model on your own hardware decides whether your photo meets the standard you wrote.
 - **Before and after checks**: take a photo before you start, and the finished photo is compared with it.
@@ -84,6 +85,7 @@ Use `tailscale_user`, not `tailscale_login`, which leaves out the domain and so 
 - **Reminders set on the phone**, which arrive on time without a push service.
 - **Photos signed by the phone's secure hardware.** The key can't be copied off the phone, and the server checks with Google's certificates that it was made there, by your build of the app. Those photos are labelled "verified phone".
 - **Fake locations are refused** when checking in.
+- **It updates itself** from your server. See below.
 - **A home screen widget** with your next tasks, what's left today and a button to add one. "Show task names on the widget" in Settings turns the names off.
 
 You build it yourself, so that it's signed with your own key. You need the Android SDK and JDK 17:
@@ -101,6 +103,8 @@ cd android
 Keep the key and its password safe: without them, you can't update the app, only remove it and install it again.
 
 Copy `app/build/outputs/apk/release/app-release.apk` to `getitdone.apk` in the server's `DATA_DIR`, or point `ANDROID_APP` at it. On your phone, open the web app and choose "Download the Android app" under Settings. Open the installed app and enter your server's `https://` address. The phone has to be on your tailnet.
+
+To update everyone, raise `version` and `versionCode` in `mobile/app.json`, build again with the same key and replace `getitdone.apk` on the server. Phones look for it every hour or so and download it over Wi-Fi. The first time, the app says it's ready, and "Update now" takes you to the Android setting that lets it install updates. After that, on Android 12 and later, updates go in by themselves when the app hasn't been used for 10 minutes. On older versions you confirm each one. Android only accepts an update signed with the same key.
 
 For verified photos, give the server the SHA-256 fingerprint of your key's certificate, which `keytool -list -v` prints, as `ANDROID_APP_CERT`. Without it, everything else still works.
 
@@ -127,7 +131,7 @@ Photos go only to that server. If it's off, they wait, and are checked within a 
 
 ## How repeats work
 
-- The next one shows straight away, but opens only once the last one's due time has passed.
+- The next one shows straight away, but opens only once the last one's due time has passed, or at its own start time if that's later.
 - A daily or weekday task counts as missed 12 hours after it's due, others after 24 hours. Missed runs don't pile up.
 - Steps carry over to the next one, unticked. Steps worked out from a photo don't, as they were about that day's mess.
 - Editing a repeating task changes the ones after it too. Deleting it stops the repeats.
@@ -153,6 +157,8 @@ A lower price or a looser limit starts 24 hours after you save it. Raising a pri
 A streak saver costs 150 points. If a day would end your streak, one is used by itself and the streak carries on. You can buy one a week and hold two. One bought after the day is over can't mend it.
 
 You can also offer a reward to someone else, such as a child. They pay with their own points, you're told, and you mark it as given. Only you can change it; they can hide it.
+
+Your accountability partner can help set up your own shop. Turn on "Let them set up my rewards too" under your partner in Settings, and your rewards show on their Rewards page, where they can add, change and remove them. You're told each time, and you can still change them yourself. They don't see your points or what you've bought.
 
 Buying and returning need a connection.
 

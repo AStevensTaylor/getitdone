@@ -10,29 +10,35 @@ const london = hourIn("Europe/London");
 const clock = (times: number[]) => times.map((t) => new Date(t).toISOString().slice(8, 16).replace("T", " "));
 
 test("often in the first hour, then hourly, quiet at night, and over after two days", () => {
-  const times = clock(nagTimes({ due: "2026-12-01T18:00:00.000Z", repeat: null }, 0, london));
+  const times = clock(nagTimes({ due: "2026-12-01T18:00:00.000Z", repeat: null, opensAt: null }, 0, london));
   assert.deepEqual(times.slice(0, 13), ["01 15:00", "01 17:00", "01 18:00", "01 18:15", "01 18:30", "01 18:45", "01 19:00", "01 20:00", "01 21:00", "02 08:00", "02 09:00", "02 10:00", "02 11:00"]);
   assert.equal(times.at(-1), "03 18:00");
 });
 
 test("nights are where the person is", () => {
-  const times = clock(nagTimes({ due: "2026-12-01T18:00:00.000Z", repeat: null }, 0, hourIn("America/New_York")));
+  const times = clock(nagTimes({ due: "2026-12-01T18:00:00.000Z", repeat: null, opensAt: null }, 0, hourIn("America/New_York")));
   assert.ok(times.includes("02 02:00"));
   assert.ok(!times.includes("02 03:00"));
 });
 
 test("a task due at night reminds then, but not all night", () => {
-  assert.deepEqual(clock(nagTimes({ due: "2026-12-01T23:00:00.000Z", repeat: null }, 0, london)).slice(0, 8), ["01 20:00", "01 22:00", "01 23:00", "01 23:15", "01 23:30", "01 23:45", "02 00:00", "02 08:00"]);
+  assert.deepEqual(clock(nagTimes({ due: "2026-12-01T23:00:00.000Z", repeat: null, opensAt: null }, 0, london)).slice(0, 8), ["01 20:00", "01 22:00", "01 23:00", "01 23:15", "01 23:30", "01 23:45", "02 00:00", "02 08:00"]);
   // Due in the morning, it doesn't wake anyone before
-  assert.equal(clock(nagTimes({ due: "2026-12-01T08:30:00.000Z", repeat: null }, 0, london))[0], "01 08:30");
+  assert.equal(clock(nagTimes({ due: "2026-12-01T08:30:00.000Z", repeat: null, opensAt: null }, 0, london))[0], "01 08:30");
+});
+
+test("nothing before it can be done", () => {
+  assert.deepEqual(clock(nagTimes({ due: "2026-12-01T18:00:00.000Z", repeat: null, opensAt: "2026-12-01T16:00:00.000Z" }, 4 * 3_600_000, london)).slice(0, 3), ["01 16:00", "01 17:00", "01 18:00"]);
 });
 
 test("the phone keeps the same times as the server", () => {
   for (const zone of ["Europe/London", "Asia/Kolkata"]) {
     for (const repeat of [null, "daily", "weekdays", "weekly", "fortnightly", "monthly"] as const) {
       for (let h = 0; h < 24; h++) {
-        const task = { due: new Date(Date.UTC(2026, 9, 24, h, 10)).toISOString(), repeat };
-        assert.deepEqual(onPhone(task, 900_000, hourIn(zone)), nagTimes(task, 900_000, hourIn(zone)));
+        for (const opensAt of [null, new Date(Date.UTC(2026, 9, 24, h - 2)).toISOString()]) {
+          const task = { due: new Date(Date.UTC(2026, 9, 24, h, 10)).toISOString(), repeat, opensAt };
+          assert.deepEqual(onPhone(task, 900_000, hourIn(zone)), nagTimes(task, 900_000, hourIn(zone)));
+        }
       }
     }
   }

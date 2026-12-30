@@ -3,7 +3,7 @@ import { Alert, Image, Pressable, View } from "react-native";
 import { asks } from "./amounts";
 import { api, change, isManaged, isMine, personName, setState, snapshot, sync } from "./data";
 import { position } from "./location";
-import { photoProof, snoozes, type Photo, type State, type Step, type Task } from "./model";
+import { early, photoProof, snoozes, type Photo, type State, type Step, type Task } from "./model";
 import { PeopleLines } from "./People";
 import { Snooze } from "./Snooze";
 import { ProofButton, TimerButtons } from "./Proofs";
@@ -70,8 +70,6 @@ function Verdict({ photo, pass = "Passed.", fail = "Not done yet." }: { photo: P
     </View>
   );
 }
-
-const early = (t: Task) => t.opensAt !== null && Date.parse(t.opensAt) > Date.now();
 
 function StepRow({ task, step, actions, busy }: { task: Task; step: Step; actions: Actions; busy: boolean }) {
   const canTake = step.needsPhoto && isMine(task) && task.status === "open" && !step.done && !early(task) && (!step.photo || step.photo.check !== null) && (task.proof !== "before_after" || task.before !== null);

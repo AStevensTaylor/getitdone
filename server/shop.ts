@@ -35,6 +35,8 @@ export const RewardBody = z.object({
   every: z.enum(["day", "week", "month"]).nullable().default(null),
   /** Who can buy it. Left out: the person adding it. */
   forId: z.string().optional(),
+  /** It goes in that person's own shop, as if they'd added it themselves. Only their partner can, if they allow it. */
+  own: z.boolean().optional(),
 });
 export type RewardBody = z.infer<typeof RewardBody>;
 const Zone = z.string().refine(isTimeZone, "Unknown time zone");
@@ -237,8 +239,13 @@ export class Shop {
     return rows.map((p) => ({ ...p, savedDay: null }));
   }
 
-  /** Everything the Rewards page shows. */
-  view(userId: string, timeZone: string) {
+  /** What someone put up for themselves, or had their partner put up. */
+  #ownRewards(userId: string): Array<Omit<Reward, "hidden">> {
+    return this.#db.prepare("SELECT * FROM rewards WHERE ownerId = ?1 AND buyerId = ?1 ORDER BY price, name").all(userId).map((r) => this.#asReward(r)).map(({ hidden: _, ...r }) => r);
+  }
+
+  /** Everything the Rewards page shows. `manages`: whose shops they set up as a partner. */
+  view(userId: string, timeZone: string, manages: string[] = []) {
     const saved = new Map(this.#stats(userId, timeZone).saved.map((s) => [s.saver, s.date]));
     const rewards = (this.#db.prepare("SELECT * FROM rewards WHERE ownerId = ? OR buyerId = ? ORDER BY price, name").all(userId, userId)).map((r) => this.#asReward(r));
     const reached = (item: Pick<Reward, "id" | "every" | "ownerId">) => this.#reached(userId, item, timeZone);
@@ -251,6 +258,8 @@ export class Shop {
       rewards: rewards.filter((r) => r.buyerId === userId).map((r) => ({ ...r, reached: reached(r) })),
       // Whether they've hidden it is their business
       offered: rewards.filter((r) => r.buyerId !== userId).map(({ hidden: _, ...r }) => r),
+      // The shops of people this person is the partner for. What they've bought and have left stays theirs
+      managed: manages.map((id) => ({ id, rewards: this.#ownRewards(id) })),
       purchases: purchases.filter((p, n) => n < HISTORY || !(p.usedAt || p.returnedAt || p.savedDay)),
       toGive: this.toGive(userId),
       returnMs: RETURN_MS,

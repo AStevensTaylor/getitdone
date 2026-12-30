@@ -63,6 +63,7 @@
     <label>Notes <textarea name="notes" maxlength="1000" rows="2"></textarea></label>
     <div class="pair">
       <label>Due <input type="datetime-local" name="due"></label>
+      <label>Not before <input type="time" name="startTime"></label>
       <label>Repeats
         <select name="repeat">
           <option value="">Just once</option>
@@ -74,6 +75,7 @@
         </select>
       </label>
     </div>
+    <p id="opens" class="soft" hidden></p>
     <fieldset id="turns">
       <legend>Take turns with (optional), in the order you tick them</legend>
       <div></div>
@@ -313,6 +315,10 @@
       </label>
       <label class="choice"><input type="checkbox" name="cameraOnly"> <span>Only accept photos taken in the app</span></label>
       <label id="usual-partner">Accountability partner <select name="partnerId"></select></label>
+      <div id="partner-shop">
+        <label class="choice"><input type="checkbox" name="partnerShop"> <span>Let them set up my rewards too</span></label>
+        <p class="soft">They can see, add, change and remove your own rewards, and you're told when they do.</p>
+      </div>
     </fieldset>
     <fieldset>
       <legend><b>Planning</b></legend>

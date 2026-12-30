@@ -13,6 +13,14 @@ export function when(value: string | Date): string {
 }
 export const timeZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone;
 
+/** When a task can be done from: the last `startTime` before it's due. The server's `opensAt` has the last word. */
+export function opensFrom(due: string | null, startTime: string | null | undefined): string | null {
+  if (!due || !startTime) return null;
+  const end = new Date(due), [hour, minute] = startTime.split(":").map(Number) as [number, number];
+  const at = (days: number) => new Date(end.getFullYear(), end.getMonth(), end.getDate() - days, hour, minute);
+  return (at(0) < end ? at(0) : at(1)).toISOString();
+}
+
 /** When a copy of a task is due: at the original's time, or if that has passed, the next day it fits. */
 export function dueAgain(due: string | null, repeat: Repeat | null): string | null {
   if (!due) return null;

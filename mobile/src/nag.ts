@@ -14,12 +14,14 @@ const AFTER = [-3 * HOUR, -HOUR, 15 * MINUTE, 30 * MINUTE, 45 * MINUTE, ...Array
  * The times to remind of a task, in order. `ahead`: how long before the due time the person asked to be told.
  * Nights are quiet, except within an hour of a task that's due in one.
  */
-export function nagTimes(task: { due: string; repeat: string | null }, ahead: number, hourOf = (at: number) => new Date(at).getHours()): number[] {
+export function nagTimes(task: { due: string; repeat: string | null; opensAt: string | null }, ahead: number, hourOf = (at: number) => new Date(at).getHours()): number[] {
   const due = Date.parse(task.due);
   const atNight = (at: number) => hourOf(at) >= NIGHT.from || hourOf(at) < NIGHT.to;
   const dueAtNight = atNight(due);
   // A repeating task counts as missed after a while, and the next one takes over
   const end = !task.repeat ? GIVE_UP : task.repeat === "daily" || task.repeat === "weekdays" ? 12 * HOUR : 24 * HOUR;
   const nags = AFTER.filter((ms) => ms <= end && (!atNight(due + ms) || (dueAtNight && Math.abs(ms) <= HOUR))).map((ms) => due + ms);
-  return [...new Set([due - ahead, due, ...nags])].sort((a, b) => a - b);
+  // Not before it can be done
+  const opens = task.opensAt ? Date.parse(task.opensAt) : -Infinity;
+  return [...new Set([Math.max(due - ahead, opens), due, ...nags.filter((at) => at >= opens)])].sort((a, b) => a - b);
 }

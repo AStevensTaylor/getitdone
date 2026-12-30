@@ -12,12 +12,12 @@ import { busyTimes } from "./phone-calendar";
 import { AddPlace } from "./Places";
 import { ProofFields, readProof, type ProofDraft } from "./Proofs";
 import { Button, Choice, Field, Page, s, T, Tick } from "./ui";
-import { dueAgain, timeZone, when } from "./when";
+import { dueAgain, opensFrom, timeZone, when } from "./when";
 
 void DateTimePicker;
 
 type DraftStep = Pick<Step, "id" | "title" | "needsPhoto" | "fromPhoto">;
-interface Draft extends ProofDraft { title: string; notes: string; due: string | null; repeat: Repeat | null; size: Size; proof: Proof; standard: string; placeId: string | null; ownerId: string; partnerId: string | null; rotation: string[]; persistent: boolean; steps: DraftStep[] }
+interface Draft extends ProofDraft { title: string; notes: string; due: string | null; startTime?: string | null; repeat: Repeat | null; size: Size; proof: Proof; standard: string; placeId: string | null; ownerId: string; partnerId: string | null; rotation: string[]; persistent: boolean; steps: DraftStep[] }
 type Plan = Omit<Draft, "ownerId" | "partnerId" | "rotation" | "persistent" | "steps"> & { steps: Array<Omit<DraftStep, "id">>; movedFrom?: string };
 
 function pickDue(from: string | null, done: (iso: string) => void) {
@@ -32,6 +32,17 @@ function pickDue(from: string | null, done: (iso: string) => void) {
           if (e.type === "set" && clock) done(new Date(day.getFullYear(), day.getMonth(), day.getDate(), clock.getHours(), clock.getMinutes()).toISOString());
         },
       });
+    },
+  });
+}
+
+const clockOf = (d: Date) => [d.getHours(), d.getMinutes()].map((n) => String(n).padStart(2, "0")).join(":");
+function pickStart(from: string | null | undefined, done: (startTime: string) => void) {
+  const [hour, minute] = (from ?? "06:00").split(":").map(Number) as [number, number];
+  DateTimePickerAndroid.open({
+    value: new Date(new Date().setHours(hour, minute, 0, 0)), mode: "time", is24Hour: true,
+    onChange: (e, clock) => {
+      if (e.type === "set" && clock) done(clockOf(clock));
     },
   });
 }
@@ -121,6 +132,8 @@ export function Editor({ task, copy, start, onClose }: { task: Task | null; copy
     const title = draft.title.trim();
     if (!title) return setError("What needs doing?");
     if (draft.repeat && !draft.due) return setError("Pick when it's first due, so it can repeat from then.");
+    const startTime = (draft.due && draft.startTime) || null;
+    if (startTime && clockOf(new Date(draft.due!)) === startTime) return setError("The start time has to be different from when it's due.");
     if (draft.proof === "place" && !draft.placeId) return setError("Pick where to be.");
     const proof = readProof(draft.proof, draft);
     if ("problem" in proof) return setError(proof.problem);
@@ -131,7 +144,7 @@ export function Editor({ task, copy, start, onClose }: { task: Task | null; copy
       return { id, title: x.title.trim(), needsPhoto: x.needsPhoto, fromPhoto: x.fromPhoto };
     });
     const body: TaskBody = {
-      id: task?.id ?? Crypto.randomUUID(), title, notes: draft.notes.trim(), due: draft.due, repeat: draft.repeat, size: draft.size, proof: draft.proof,
+      id: task?.id ?? Crypto.randomUUID(), title, notes: draft.notes.trim(), due: draft.due, startTime, repeat: draft.repeat, size: draft.size, proof: draft.proof,
       standard: draft.standard.trim(), placeId: draft.proof === "place" ? draft.placeId : null, ...peopleBody(draft, task, me), persistent: draft.persistent, timeZone: timeZone(), steps, ...proof.fields,
     };
     change(body, task ? "PUT" : "POST", task ? `tasks/${task.id}` : "tasks", body);
@@ -156,6 +169,16 @@ export function Editor({ task, copy, start, onClose }: { task: Task | null; copy
         </View>
         {moved && draft.due === moved.to && <T kind="soft">{`You're busy ${when(moved.from)}, so it's planned around that.`}</T>}
       </View>
+      {draft.due && (
+        <View style={s.field}>
+          <T kind="soft">Not before</T>
+          <View style={s.row}>
+            <Button label={draft.startTime ?? "Pick a start time"} onPress={() => pickStart(draft.startTime, (startTime) => set({ startTime }))} />
+            {draft.startTime && <Button kind="quiet" label="Clear" onPress={() => set({ startTime: null })} />}
+          </View>
+          {draft.startTime && <T kind="soft">{`It waits under "Coming up", and can be done from ${when(opensFrom(draft.due, draft.startTime)!)}.${draft.repeat ? " The same goes for each repeat." : ""}`}</T>}
+        </View>
+      )}
       <Choice<Repeat | null> label="Repeats" value={draft.repeat} onChange={(repeat) => set({ repeat })} options={[[null, "Just once"], ["daily", "Every day"], ["weekdays", "Weekdays"], ["weekly", "Every week"], ["fortnightly", "Every two weeks"], ["monthly", "Every month"]]} />
       <PeopleFields draft={draft} onChange={set} />
       <View style={{ marginBottom: 10 }}><Tick label="Keep reminding me until it's done" checked={draft.persistent} onChange={(persistent) => set({ persistent })} /></View>

@@ -34,6 +34,8 @@ export const ExtraInput = z.object({
   goal: Goal.nullable().optional(),
   /** For proof "timer": how long to stay on it. */
   minutes: z.number().int().min(1).max(600).nullable().optional(),
+  /** The time of day it can be done from, HH:MM: the last one before it's due. */
+  startTime: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, "Pick a start time.").nullable().optional(),
 });
 export type ExtraInput = z.infer<typeof ExtraInput>;
 
@@ -43,14 +45,15 @@ export interface Extras {
   rotation: string[];
   goal: Goal | null;
   minutes: number | null;
+  startTime: string | null;
   /** For proof "tag". */
   tag: Tag | null;
   evidence: Evidence | null;
 }
-export const NO_EXTRAS: Extras = { persistent: false, partnerId: null, rotation: [], goal: null, minutes: null, tag: null, evidence: null };
+export const NO_EXTRAS: Extras = { persistent: false, partnerId: null, rotation: [], goal: null, minutes: null, startTime: null, tag: null, evidence: null };
 
 /** `from` with the extras in `input` that aren't left out. */
 export function withExtras(from: Extras, input: Partial<{ [K in keyof Extras]: Extras[K] | undefined }>): Extras {
   const pick = <K extends keyof Extras>(k: K): Extras[K] => (input[k] === undefined ? from[k] : (input[k] as Extras[K]));
-  return { persistent: pick("persistent"), partnerId: pick("partnerId"), rotation: pick("rotation"), goal: pick("goal"), minutes: pick("minutes"), tag: pick("tag"), evidence: pick("evidence") };
+  return { persistent: pick("persistent"), partnerId: pick("partnerId"), rotation: pick("rotation"), goal: pick("goal"), minutes: pick("minutes"), startTime: pick("startTime"), tag: pick("tag"), evidence: pick("evidence") };
 }

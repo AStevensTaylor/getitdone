@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { firstDue, nextDue, type Repeat, isTimeZone } from "../server/schedule.ts";
+import { firstDue, nextDue, opensAt, type Repeat, isTimeZone } from "../server/schedule.ts";
 
 const LONDON = "Europe/London";
 const next = (start: string, repeat: Parameters<typeof nextDue>[2], after = start) => nextDue(start, LONDON, repeat, Date.parse(after));
@@ -40,4 +40,15 @@ test("the first due time copes with a missing or past day and time", () => {
 
 test("a time zone has to be one that dates can be worked out in", () => {
   assert.deepEqual(["Europe/London", "UTC", "ACT", "SystemV/PST8", "Nowhere", null].map(isTimeZone), [true, true, false, false, false, false]);
+});
+
+test("a start time is the last one before it's due, whatever the clocks do", () => {
+  const opens = (due: string, start: string | null, after: string | null = null) => opensAt(due, start, "Europe/London", after);
+  assert.equal(opens("2026-12-02T09:00:00.000Z", "06:00"), "2026-12-02T06:00:00.000Z");
+  assert.equal(opens("2026-07-02T08:00:00.000Z", "06:00"), "2026-07-02T05:00:00.000Z");
+  assert.equal(opens("2026-12-02T01:00:00.000Z", "21:00"), "2026-12-01T21:00:00.000Z");
+  // The clocks go back at 02:00 on 25 October
+  assert.equal(opens("2026-10-25T09:00:00.000Z", "22:00"), "2026-10-24T21:00:00.000Z");
+  assert.equal(opens("2026-12-02T09:00:00.000Z", "06:00", "2026-12-02T07:00:00.000Z"), "2026-12-02T07:00:00.000Z");
+  assert.equal(opens("2026-12-02T09:00:00.000Z", null), null);
 });

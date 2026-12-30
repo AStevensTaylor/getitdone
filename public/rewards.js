@@ -29,12 +29,13 @@ function withChanges(shop, ops) {
     }
     if (what !== "rewards") continue;
     if (!id) {
-      const { forId, ...fields } = op.body;
-      const reward = { ...fields, ownerId: shop.me, buyerId: forId, next: {}, hidden: false, reached: false, unsent: true };
-      view[forId === shop.me ? "rewards" : "offered"].push(reward);
+      const { forId, own, ...fields } = op.body;
+      const shared = own && view.managed?.find((m) => m.id === forId);
+      const reward = { ...fields, ownerId: shared ? forId : shop.me, buyerId: forId, next: {}, hidden: false, reached: false, unsent: true };
+      (shared ? shared.rewards : view[forId === shop.me ? "rewards" : "offered"]).push(reward);
       continue;
     }
-    const list = [view.rewards, view.offered].find((l) => l.some((r) => r.id === id));
+    const list = [view.rewards, view.offered, ...(view.managed ?? []).map((m) => m.rewards)].find((l) => l.some((r) => r.id === id));
     const r = list?.find((r) => r.id === id);
     if (!r) continue;
     if (op.method === "DELETE") list.splice(list.indexOf(r), 1);
@@ -185,6 +186,8 @@ export function setUpRewards({ $, el, api, change, sync, when, person, now }) {
       section("Shop", [...view.rewards.filter((r) => !r.hidden).map(shopRow), saverRow()], button("Add a reward", () => edit(null))),
       ideas.length ? section("Ideas", [], el("p", { className: "soft", textContent: "Pick one to change it and add it to your shop." }), el("div", { className: "ideas" }, ideas.map((i) => button(i.name, () => edit(null, i))))) : null,
       section("Offered to others", view.offered.map((r) => row(r.name, [`For ${person(r.buyerId)}`, cost(r), ...coming(r)], manage(r)))),
+      ...(view.managed ?? []).map((m) => section(`${person(m.id)}'s shop`, m.rewards.map((r) => row(r.name, [cost(r), ...coming(r)], manage(r))),
+        el("p", { className: "soft", textContent: "You set these up together. They buy and use them by themselves." }), button("Add a reward", () => edit(null, null, m.id)))),
       fold("Hidden", view.rewards.filter((r) => r.hidden).map((r) => row(r.name, [cost(r), `From ${person(r.ownerId)}`], button("Show", () => queue(r, "POST", `rewards/${r.id}/hide`, { hidden: false }), "quiet")))),
       fold("History", view.purchases.map(historyRow)),
     ].filter((n) => n !== null));
@@ -193,11 +196,14 @@ export function setUpRewards({ $, el, api, change, sync, when, person, now }) {
   // ---- Adding and changing ----
 
   let editing = null;
-  function edit(reward, idea = null) {
+  /** Whose shop a new one goes in, when that's someone this person is the partner for. */
+  let shopOf = null;
+  function edit(reward, idea = null, inShopOf = null) {
     editing = reward;
+    shopOf = inShopOf;
     form.reset();
     $(".error", form).textContent = "";
-    $("#reward-title").textContent = reward ? "Edit reward" : "Add a reward";
+    $("#reward-title").textContent = reward ? "Edit reward" : shopOf ? `Add to ${person(shopOf)}'s shop` : "Add a reward";
     $("#reward-wait").hidden = !reward;
     const from = reward ?? idea;
     if (from) {
@@ -209,14 +215,14 @@ export function setUpRewards({ $, el, api, change, sync, when, person, now }) {
     const { me, people } = now().state;
     const others = people.filter((p) => p.id !== me);
     field("forId").replaceChildren(new Option("Me", me), ...others.map((p) => new Option(p.name, p.id)));
-    $("#reward-for").hidden = Boolean(reward) || !others.length;
+    $("#reward-for").hidden = Boolean(reward || shopOf) || !others.length;
     $("#reward").showModal();
   }
   form.onsubmit = (event) => {
     event.preventDefault();
     const name = field("name").value.trim();
     if (!name) return ($(".error", form).textContent = "What's the reward?");
-    const body = { id: editing?.id ?? crypto.randomUUID(), name, price: Number(field("price").value), every: field("every").value || null, ...(editing ? {} : { forId: field("forId").value }) };
+    const body = { id: editing?.id ?? crypto.randomUUID(), name, price: Number(field("price").value), every: field("every").value || null, ...(editing ? {} : shopOf ? { forId: shopOf, own: true } : { forId: field("forId").value }) };
     $("#reward").close();
     void queue(body, editing ? "PUT" : "POST", editing ? `rewards/${editing.id}` : "rewards", body);
   };

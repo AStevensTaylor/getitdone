@@ -8,7 +8,7 @@ import { Card, ClosedRow, type Actions } from "./Card";
 import { connect, dismissProblems, sendPhoto, sync, useData } from "./data";
 import { Editor } from "./Editor";
 import { Spot, useStarts, useWaitingShare } from "./Incoming";
-import { photoProof, time, type Task } from "./model";
+import { early, photoProof, time, type Task } from "./model";
 import { OthersTurnCard, PartnerCard } from "./People";
 import { Now } from "./Now";
 import { Progress } from "./Progress";
@@ -17,6 +17,7 @@ import { onReviewTapped } from "./reminders";
 import { Review } from "./Review";
 import { Settings } from "./Settings";
 import { Button, Field, Root, s, T, useTheme } from "./ui";
+import { checkForUpdate, install, useUpdate } from "./updates";
 import { startOfDay } from "./when";
 
 export const App = () => (
@@ -72,6 +73,9 @@ function Home({ onServer }: { onServer: () => void }) {
   const [shot, setShot] = useState<{ task: Task; slot: string; title: string } | null>(null);
   const [refreshing, setRefreshing] = useState(false);
   const [photoError, setPhotoError] = useState("");
+  const update = useUpdate();
+  const [updating, setUpdating] = useState(false);
+  const [updateError, setUpdateError] = useState("");
   const [, tick] = useState(0);
   const list = useRef<ComponentRef<typeof ScrollView>>(null), content = useRef<ComponentRef<typeof View>>(null);
 
@@ -92,6 +96,15 @@ function Home({ onServer }: { onServer: () => void }) {
     return () => clearInterval(timer);
   }, [pause]);
 
+  useEffect(() => {
+    if (!offline) void checkForUpdate().catch((e: unknown) => console.warn("Update:", e));
+  }, [offline, state]);
+  const updateNow = async () => {
+    setUpdating(true);
+    setUpdateError("");
+    await install().catch((e: Error) => setUpdateError(e.message));
+    setUpdating(false);
+  };
   useEffect(() => onReviewTapped(() => setPage("review")), []);
 
   const actions = useMemo<Actions>(() => ({ edit: setEditing, duplicate: setCopying, take: (task, slot, title) => setShot({ task, slot, title }) }), []);
@@ -110,9 +123,9 @@ function Home({ onServer }: { onServer: () => void }) {
   const now = Date.now(), tonight = startOfDay(1);
   const groups: Array<[string, Task[]]> = [
     ["Overdue", open.filter((t) => time(t.due) < now)],
-    ["Today", open.filter((t) => time(t.due) >= now && time(t.due) < tonight)],
+    ["Today", open.filter((t) => time(t.due) >= now && time(t.due) < tonight && !early(t))],
     ["Any time", open.filter((t) => !t.due)],
-    ["Coming up", open.filter((t) => t.due && time(t.due) >= tonight && time(t.due) >= now)],
+    ["Coming up", open.filter((t) => t.due && time(t.due) >= now && (time(t.due) >= tonight || early(t)))],
     ["Given to others", given],
   ];
   return (
@@ -140,6 +153,13 @@ function Home({ onServer }: { onServer: () => void }) {
             <T>These changes couldn't be saved:</T>
             {problems.map((p) => <T key={p.taskId}>{`${p.title}: ${p.message}`}</T>)}
             <View style={{ alignItems: "flex-start" }}><Button label="OK" onPress={dismissProblems} /></View>
+          </View>
+        )}
+        {update && (
+          <View style={[s.banner, { backgroundColor: c.wait }]}>
+            <T>{`Version ${update.version} is ready. The app closes to install it.`}</T>
+            {!!updateError && <T kind="error">{updateError}</T>}
+            <View style={{ alignItems: "flex-start" }}><Button label="Update now" busy={updating} onPress={() => void updateNow()} /></View>
           </View>
         )}
         {!!state!.toGive && (

@@ -47,7 +47,7 @@ export function Rewards({ onClose }: { onClose: () => void }) {
   const [offline, setOffline] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const [form, setForm] = useState<{ reward: Reward | null; from?: { name: string; price: number; every: Limit } } | null>(null);
+  const [form, setForm] = useState<{ reward: Reward | null; shopOf?: string; from?: { name: string; price: number; every: Limit } } | null>(null);
   const [folds, setFolds] = useState({ hidden: false, history: false });
   /** What was asked for and not answered, by reward: asking again with the same id can't pay twice. */
   const asked = useRef(new Map<string, string>());
@@ -171,6 +171,14 @@ export function Rewards({ onClose }: { onClose: () => void }) {
           <View style={s.row}>{ideas.map((i) => <Button key={i.name} label={i.name} onPress={() => setForm({ reward: null, from: i })} />)}</View>
           {view.offered.length > 0 && <T kind="heading">Offered to others</T>}
           {view.offered.map((r) => <Row key={r.id} title={r.name} notes={[`For ${personName(r.buyerId)}`, cost(r), ...coming(r)]}>{manage(r)}</Row>)}
+          {view.managed?.map((m) => (
+            <View key={m.id}>
+              <T kind="heading">{`${personName(m.id)}'s shop`}</T>
+              <T kind="soft" style={{ marginBottom: 8 }}>You set these up together. They buy and use them by themselves.</T>
+              {m.rewards.map((r) => <Row key={r.id} title={r.name} notes={[cost(r), ...coming(r)]}>{manage(r)}</Row>)}
+              <View style={{ alignItems: "flex-start" }}><Button label="Add a reward" onPress={() => setForm({ reward: null, shopOf: m.id })} /></View>
+            </View>
+          ))}
           <View style={[s.row, { marginTop: 16 }]}>
             {hidden.length > 0 && <Button kind="quiet" label={folds.hidden ? "Close hidden rewards" : `Hidden (${hidden.length})`} onPress={() => setFolds({ ...folds, hidden: !folds.hidden })} />}
             {view.purchases.length > 0 && <Button kind="quiet" label={folds.history ? "Close history" : `History (${view.purchases.length})`} onPress={() => setFolds({ ...folds, history: !folds.history })} />}
@@ -189,7 +197,7 @@ export function Rewards({ onClose }: { onClose: () => void }) {
   );
 }
 
-function RewardForm({ reward, from, onClose, onSave }: { reward: Reward | null; from?: { name: string; price: number; every: Limit }; onClose: () => void; onSave: (body: RewardBody) => void }) {
+function RewardForm({ reward, shopOf, from, onClose, onSave }: { reward: Reward | null; shopOf?: string; from?: { name: string; price: number; every: Limit }; onClose: () => void; onSave: (body: RewardBody) => void }) {
   const { state } = useData();
   const me = state!.me;
   const start = reward ?? from;
@@ -203,14 +211,14 @@ function RewardForm({ reward, from, onClose, onSave }: { reward: Reward | null; 
     const n = Number(price);
     if (!name.trim()) return setError("What's the reward?");
     if (!Number.isInteger(n) || n < 1 || n > 100_000) return setError("The price has to be a whole number of points, from 1 to 100,000.");
-    onSave({ id: reward?.id ?? Crypto.randomUUID(), name: name.trim(), price: n, every, ...(reward ? {} : { forId }) });
+    onSave({ id: reward?.id ?? Crypto.randomUUID(), name: name.trim(), price: n, every, ...(reward ? {} : shopOf ? { forId: shopOf, own: true } : { forId }) });
   };
   return (
-    <Page title={reward ? "Edit reward" : "Add a reward"} onClose={onClose} footer={<><Button label="Cancel" onPress={onClose} /><Button kind="primary" label="Save" onPress={save} /></>}>
+    <Page title={reward ? "Edit reward" : shopOf ? `Add to ${personName(shopOf)}'s shop` : "Add a reward"} onClose={onClose} footer={<><Button label="Cancel" onPress={onClose} /><Button kind="primary" label="Save" onPress={save} /></>}>
       <Field label="What is it?" value={name} onChangeText={setName} maxLength={80} placeholder="An episode of something" />
       <Field label="Price in points" value={price} onChangeText={setPrice} keyboardType="number-pad" maxLength={6} />
       <Choice<Limit> label="Limit" value={every} onChange={setEvery} options={[[null, "No limit"], ["day", "Once a day"], ["week", "Once a week"], ["month", "Once a month"]]} />
-      {!reward && state!.people.length > 1 && <Choice label="Who can buy it?" value={forId} onChange={setForId} options={state!.people.map((p) => [p.id, p.id === me ? "Me" : p.name] as const)} />}
+      {!reward && !shopOf && state!.people.length > 1 && <Choice label="Who can buy it?" value={forId} onChange={setForId} options={state!.people.map((p) => [p.id, p.id === me ? "Me" : p.name] as const)} />}
       <T kind="soft">A busy day earns about 100 to 200 points.</T>
       {reward && <T kind="soft">A lower price or a looser limit starts 24 hours after you save it.</T>}
       {!!error && <T kind="error" style={{ marginTop: 10 }}>{error}</T>}

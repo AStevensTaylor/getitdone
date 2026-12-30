@@ -20,8 +20,8 @@ const beingChecked = (t: Task) => (photoProof(t) && t.after !== null && !t.after
 /** Every time to remind of a task, gone by or to come. */
 function timesOf(t: Task, ahead: number): number[] {
   if (!t.due) return [];
-  if (t.persistent) return beingChecked(t) ? [] : nagTimes({ due: t.due, repeat: t.repeat }, ahead);
-  return t.after ? [] : [Date.parse(t.due) - ahead];
+  if (t.persistent) return beingChecked(t) ? [] : nagTimes({ due: t.due, repeat: t.repeat, opensAt: t.opensAt }, ahead);
+  return t.after ? [] : [Math.max(Date.parse(t.due) - ahead, t.opensAt ? Date.parse(t.opensAt) : 0)];
 }
 
 const inWords = (ms: number) => (ms < 3_600_000 ? `${Math.round(ms / 60_000)} minutes` : ms === 3_600_000 ? "an hour" : `${Math.round(ms / 3_600_000)} hours`);

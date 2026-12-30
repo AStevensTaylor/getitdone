@@ -22,8 +22,10 @@ export interface Shop {
   saver: { id: string; name: string; price: number; every: "week"; most: number; held: number; reached: boolean };
   ideas: Array<{ name: string; price: number; every: Limit }>;
   rewards: Reward[]; offered: Reward[]; purchases: Purchase[]; toGive: Purchase[];
+  /** The shops of people this person is the partner for. Older servers leave it out. */
+  managed?: Array<{ id: string; rewards: Reward[] }>;
 }
-export interface RewardBody { id: string; name: string; price: number; every: Limit; forId?: string }
+export interface RewardBody { id: string; name: string; price: number; every: Limit; forId?: string; own?: boolean }
 
 /** A value after an edit: raised now, or lowered in a day. `rank` puts looser ones lower. */
 function adjust<V>(was: V, coming: Coming<V> | undefined, to: V, at: number, rank: (v: V) => number): [V, Coming<V>?] {
@@ -42,15 +44,17 @@ export function shopWithChanges(shop: Shop, ops: Op[]): Shop {
     }
     if (what !== "rewards") continue;
     if (!id) {
-      const { forId = shop.me, ...fields } = op.body as RewardBody;
-      (forId === shop.me ? view.rewards : view.offered).push({ ...fields, ownerId: shop.me, buyerId: forId, next: {}, unsent: true });
+      const { forId = shop.me, own, ...fields } = op.body as RewardBody;
+      const shared = own ? view.managed?.find((m) => m.id === forId) : undefined;
+      (shared ? shared.rewards : forId === shop.me ? view.rewards : view.offered).push({ ...fields, ownerId: shared ? forId : shop.me, buyerId: forId, next: {}, unsent: true });
       continue;
     }
-    const r = [...view.rewards, ...view.offered].find((x) => x.id === id);
+    const r = [...view.rewards, ...view.offered, ...(view.managed ?? []).flatMap((m) => m.rewards)].find((x) => x.id === id);
     if (!r) continue;
     if (op.method === "DELETE") {
       view.rewards = view.rewards.filter((x) => x !== r);
       view.offered = view.offered.filter((x) => x !== r);
+      for (const m of view.managed ?? []) m.rewards = m.rewards.filter((x) => x !== r);
     } else if (op.method === "PUT") {
       const body = op.body as RewardBody;
       const [price, nextPrice] = adjust(r.price, r.next.price, body.price, op.at, (n) => n);

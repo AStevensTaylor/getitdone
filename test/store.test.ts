@@ -107,3 +107,43 @@ test("extras keep their defaults, pass to the next run, and survive an edit from
   const next = store.openRun(task.seriesId!)!;
   assert.deepEqual([next.persistent, next.goal, next.evidence], [true, { what: "steps", amount: 8000 }, null]);
 });
+
+const teeth = input({ title: "Brush teeth", due: "2026-12-02T09:00:00.000Z", repeat: "daily", startTime: "06:00" });
+const opens = (task: { opensAt: string | null } | null | undefined) => task?.opensAt?.slice(8, 16);
+
+test("a start time holds for every run, and putting one off doesn't move it", (t) => {
+  const { store, set } = clockStore(t, "2026-12-01T20:00:00Z");
+  const first = store.add(teeth);
+  assert.equal(opens(first), "02T06:00");
+  set("2026-12-02T07:00:00Z");
+  store.snooze(first.id, "2026-12-02T12:00:00.000Z", store.me);
+  assert.equal(opens(store.get(first.id)), "02T06:00");
+  store.finish(first.id, "done");
+  assert.equal(opens(store.open()[0]), "03T06:00");
+  assert.equal(store.open()[0]!.startTime, "06:00");
+});
+
+test("changing a start time, the due time or neither", (t) => {
+  const { store } = clockStore(t, "2026-12-02T07:00:00Z");
+  store.finish(store.add(teeth).id, "done");
+  const { id, due } = store.open()[0]!;
+  const edit = (over: object) => opens(store.edit(id, { ...teeth, due, ...over }));
+  assert.equal(edit({ startTime: "07:30" }), "03T07:30");
+  // An app from before start times leaves it out
+  assert.equal(edit({ startTime: undefined, title: "Teeth" }), "03T07:30");
+  // Without one, it's back to the last run's due time
+  assert.equal(edit({ startTime: null }), "02T09:00");
+  assert.equal(edit({ startTime: "06:00", due: "2026-12-03T10:00:00.000Z" }), "03T06:00");
+  assert.equal(edit({ due: null, repeat: null }), undefined);
+  assert.equal(store.get(id)!.startTime, null);
+});
+
+test("nobody is reminded before a task can be done", (t) => {
+  const { store, set } = clockStore(t, "2026-12-01T20:00:00Z");
+  store.saveSettings(store.me, { ...store.settings(store.me), remindBefore: 24 * 60 });
+  store.add(teeth);
+  set("2026-12-02T05:59:00Z");
+  assert.equal(store.takeDue().length, 0);
+  set("2026-12-02T06:00:00Z");
+  assert.equal(store.takeDue().length, 1);
+});

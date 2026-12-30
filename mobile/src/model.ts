@@ -1,6 +1,7 @@
 // What the server sends, and what it will look like once the changes still on this phone have reached it.
 
 import { provenBy } from "./amounts";
+import { opensFrom } from "./when";
 
 export type Proof = "none" | "photo" | "before_after" | "place" | "tag" | "health" | "timer";
 export type Repeat = "daily" | "weekdays" | "weekly" | "fortnightly" | "monthly";
@@ -21,12 +22,14 @@ export interface Place { id: string; name: string; lat?: number; lon?: number }
 /** What only some tasks have. See server/extras.ts. */
 export interface ExtraInput {
   persistent: boolean; partnerId: string | null; rotation: string[]; goal: { what: "steps" | "exercise" | "sleep"; amount: number } | null; minutes: number | null;
+  /** The time of day it can be done from, HH:MM. Older servers leave it out. */
+  startTime?: string | null;
 }
 export interface Tag { id: string; name: string }
 export interface Extras extends ExtraInput {
   tag: Tag | null; evidence: { text: string; verified: boolean; at: string } | null;
 }
-export const NO_EXTRAS: Extras = { persistent: false, partnerId: null, rotation: [], goal: null, minutes: null, tag: null, evidence: null };
+export const NO_EXTRAS: Extras = { persistent: false, partnerId: null, rotation: [], goal: null, minutes: null, startTime: null, tag: null, evidence: null };
 export interface Task extends Extras {
   id: string; title: string; notes: string; due: string | null; firstDue: string | null; latestDue: string | null; repeat: Repeat | null;
   size: Size; proof: Proof; standard: string; place: Place | null; ownerId: string; creatorId: string;
@@ -41,6 +44,8 @@ export interface Task extends Extras {
 export interface Settings {
   lockNew: boolean; maxSnooze: number | null; strictness: string; cameraOnly: boolean; detail: string; photos: string; remindBefore: number;
   persist: "none" | "locked" | "all"; partnerId: string | null; weeklyReview: boolean;
+  /** Older servers leave it out. */
+  partnerShop?: boolean;
 }
 /** Someone else's task that this person is the partner for. */
 export interface PartnerTask extends Pick<Task, "id" | "title" | "due" | "ownerId" | "creatorId" | "locked" | "points"> { unlockAsked: string | null }
@@ -69,6 +74,8 @@ export interface Problem { taskId: string; title: string; message: string }
 export const photoProof = (t: Pick<Task, "proof">) => t.proof === "photo" || t.proof === "before_after";
 /** Whether a new task keeps reminding, when nobody said. */
 export const persistNew = (v: Settings) => v.persist === "all" || (v.persist === "locked" && v.lockNew);
+/** Whether it can't be done yet. */
+export const early = (t: Pick<Task, "opensAt">) => t.opensAt !== null && Date.parse(t.opensAt) > Date.now();
 export const time = (iso: string | null) => (iso ? Date.parse(iso) : Infinity);
 
 export function withChanges(state: State, ops: Op[]): State {
@@ -91,7 +98,7 @@ function apply(view: State, op: Op): void {
     const { steps, timeZone: _, placeId, tagId, ...fields } = op.body as TaskBody;
     const { lockNew, maxSnooze, strictness, cameraOnly } = view.settings;
     put({
-      ...NO_EXTRAS, ...fields, ownerId: fields.ownerId ?? view.me, firstDue: fields.due, latestDue: null, place: placeOf(placeId, null), tag: tagOf(tagId, null), timerAt: null, creatorId: view.me, status: "open", opensAt: null, closedAt: null,
+      ...NO_EXTRAS, ...fields, ownerId: fields.ownerId ?? view.me, firstDue: fields.due, latestDue: null, place: placeOf(placeId, null), tag: tagOf(tagId, null), timerAt: null, creatorId: view.me, status: "open", opensAt: opensFrom(fields.due, fields.startTime), closedAt: null,
       locked: lockNew, unlockAt: null, maxSnooze, strictness, cameraOnly, before: null, after: null, points: 0, run: 0, snoozed: 0,
       steps: steps.map((s) => ({ ...s, done: false, photo: null })),
     });
@@ -114,6 +121,7 @@ function apply(view: State, op: Op): void {
   if (op.method === "PUT") {
     const { steps, timeZone: _, placeId, tagId, ...fields } = op.body as TaskBody;
     leave();
+    if (task.due !== fields.due || task.repeat !== fields.repeat || (task.startTime ?? null) !== (fields.startTime ?? null)) task.opensAt = opensFrom(fields.due, fields.startTime);
     Object.assign(task, fields, { upcoming: [], place: placeOf(placeId, task), tag: tagOf(tagId, task), steps: steps.map((s) => ({ done: false, photo: null, ...task.steps.find((was) => was.id === s.id), ...s })) });
     put(task);
     return;

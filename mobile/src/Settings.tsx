@@ -1,11 +1,12 @@
 import { useState } from "react";
-import { Linking, View } from "react-native";
+import { View } from "react-native";
 import { api, setState, useData, verification } from "./data";
 import type { Settings as Values, State } from "./model";
 import { setPhoneCalendar, usePhoneCalendar } from "./phone-calendar";
 import { AddPlace } from "./Places";
 import { TagList } from "./Proofs";
 import { Button, Choice, Page, s, T, Tick } from "./ui";
+import { checkForUpdate, install, useUpdate, version } from "./updates";
 import { setWidgetNames, widgetNames } from "./widget";
 
 export function Settings({ onClose, onServer }: { onClose: () => void; onServer: () => void }) {
@@ -26,13 +27,8 @@ export function Settings({ onClose, onServer }: { onClose: () => void; onServer:
     }
     setBusy(false);
   };
-  // The browser downloads it, and Android asks before installing it over this one
-  const update = async () => {
-    const there = await fetch(`${server}/getitdone.apk`, { method: "HEAD" }).then((r) => r.ok, () => null);
-    if (there === null) throw new Error("This needs a connection to your server. Is Tailscale on?");
-    if (!there) throw new Error("Your server doesn't have the Android app to download.");
-    await Linking.openURL(`${server}/getitdone.apk`);
-  };
+  const update = useUpdate();
+  const [checked, setChecked] = useState(false);
   const phoneCalendar = usePhoneCalendar();
   const { ok, why } = verification();
   if (adding) return <AddPlace onClose={() => setAdding(false)} />;
@@ -45,7 +41,13 @@ export function Settings({ onClose, onServer }: { onClose: () => void; onServer:
       <Choice<number | null> label="Tasks can be put off" value={v.maxSnooze} onChange={(maxSnooze) => set({ maxSnooze })} options={[[0, "Not at all"], [1, "1 hour"], [3, "3 hours"], [24, "1 day"], [72, "3 days"], [168, "1 week"], [null, "As long as I like"]]} />
       <Choice<Values["persist"]> label="Keep reminding me until it's done" value={v.persist} onChange={(persist) => set({ persist })} options={[["none", "Only when I say so"], ["locked", "For locked tasks"], ["all", "For every task"]]} />
       <Choice label="Photo checks" value={v.strictness} onChange={(strictness) => set({ strictness })} options={[["lenient", "Lenient"], ["normal", "Normal"], ["strict", "Strict"]]} />
-      {state!.people.length > 1 && <Choice<string | null> label="Accountability partner" value={v.partnerId ?? null} onChange={(partnerId) => set({ partnerId })} options={[[null, "Nobody"], ...state!.people.filter((p) => p.id !== state!.me).map((p) => [p.id, p.name] as const)]} />}
+      {state!.people.length > 1 && <Choice<string | null> label="Accountability partner" value={v.partnerId ?? null} onChange={(partnerId) => set({ partnerId, ...(partnerId === v.partnerId ? {} : { partnerShop: false }) })} options={[[null, "Nobody"], ...state!.people.filter((p) => p.id !== state!.me).map((p) => [p.id, p.name] as const)]} />}
+      {v.partnerId && v.partnerShop !== undefined && (
+        <>
+          <Tick label="Let them set up my rewards too" checked={v.partnerShop} onChange={(partnerShop) => set({ partnerShop })} />
+          <T kind="soft">They can see, add, change and remove your own rewards, and you're told when they do.</T>
+        </>
+      )}
       <T kind="heading">Planning</T>
       <Choice label="Break tasks down" value={v.detail} onChange={(detail) => set({ detail })} options={[["none", "Never, unless I ask"], ["few", "A few big steps"], ["normal", "When it helps"], ["many", "Lots of small steps"]]} />
       <Choice label="Ask for photos" value={v.photos} onChange={(photos) => set({ photos })} options={[["fewer", "As little as possible"], ["normal", "When it helps"], ["more", "Whenever possible"]]} />
@@ -67,7 +69,11 @@ export function Settings({ onClose, onServer }: { onClose: () => void; onServer:
       <T kind="soft">{ok ? "Verified: photos are signed in this phone's secure hardware." : `Not verified${why ? `: ${why}` : " yet."}`}</T>
       <T kind="soft">{`Server: ${server}`}</T>
       <View style={{ alignItems: "flex-start", marginTop: 8 }}><Button label="Change server" onPress={onServer} /></View>
-      <View style={{ alignItems: "flex-start", marginTop: 8 }}><Button label="Download the latest version" disabled={busy} onPress={() => void work(update)} /></View>
+      <T kind="soft" style={{ marginTop: 16 }}>{update ? `Version ${version}. Version ${update.version} is ready.` : `Version ${version}${checked ? ". That's the latest." : ""}`}</T>
+      <T kind="soft">New versions come from your server, over Wi-Fi. Once you've let this app install them, they go in by themselves on Android 12 and later, while you're not using it.</T>
+      <View style={{ alignItems: "flex-start", marginTop: 8 }}>
+        {update ? <Button label="Update now" busy={busy} onPress={() => void work(install)} /> : <Button label="Check for updates" busy={busy} onPress={() => void work(async () => { await checkForUpdate(true); setChecked(true); })} />}
+      </View>
       {!!error && <T kind="error" style={{ marginTop: 10 }}>{error}</T>}
     </Page>
   );

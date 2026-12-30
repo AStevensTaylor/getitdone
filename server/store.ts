@@ -11,7 +11,7 @@ import type { CheckIn, Place } from "./place.ts";
 import { daysAgo, review, reviewDay, type Ended, type PutOff, type Reason, type Review } from "./review.ts";
 import type { Signature, Source } from "./signature.ts";
 import { nextTurn } from "./people.ts";
-import { dueBetween, graceMs, isTimeZone, nextDue, type Repeat } from "./schedule.ts";
+import { dueBetween, graceMs, isTimeZone, nextDue, opensAt, type Repeat } from "./schedule.ts";
 import { pointsFor, summarise, type Result, type Size, type Stats } from "./stats.ts";
 import { Settings, type TaskRules } from "./settings.ts";
 import { Shop, SHOP_SCHEMA } from "./shop.ts";
@@ -104,7 +104,7 @@ export interface Task extends Omit<TaskInput, "id" | "timeZone" | "steps" | "own
   unlockAt: string | null;
   /** When its partner was asked to agree to unlock it, if they haven't answered. */
   unlockAsked: string | null;
-  /** A repeating task can't be done before this: the due time of the one before it. */
+  /** It can't be done before this: its start time or, for a repeating task, the due time of the one before it if that's later. */
   opensAt: string | null;
   /** When the timer was started, for proof "timer". Null: it isn't running. */
   timerAt: string | null;
@@ -469,7 +469,7 @@ export class Store {
         .prepare(`${SELECT_TASK} WHERE t.status = 'open' AND t.reminded = 0 AND t.due IS NOT NULL`)
         .all()
         .map(asTask)
-        .filter((t) => Date.parse(t.due!) - (ahead.get(t.ownerId) ?? 0) <= this.#now());
+        .filter((t) => Math.max(Date.parse(t.due!) - (ahead.get(t.ownerId) ?? 0), Date.parse(t.opensAt ?? t.createdAt)) <= this.#now());
       for (const t of rows) this.#db.prepare("UPDATE tasks SET reminded = 1 WHERE id = ?").run(t.id);
       const sent = new Set(this.waitingPhotos().filter((p) => p.kind === "after").map((p) => p.taskId));
       return [...rows.filter((t) => !t.persistent && t.ownerId && !sent.has(t.id) && this.#now() - Date.parse(t.due!) < 6 * 3_600_000), ...this.#takeNagging(ahead)];
@@ -483,7 +483,7 @@ export class Store {
     return rows.flatMap((row) => {
       const task = asTask(row);
       if (waiting.has(task.id)) return [];
-      const times = nagTimes({ due: task.due!, repeat: task.repeat }, ahead.get(task.ownerId) ?? 0, hourIn(this.timeZone(task.ownerId)));
+      const times = nagTimes({ due: task.due!, repeat: task.repeat, opensAt: task.opensAt }, ahead.get(task.ownerId) ?? 0, hourIn(this.timeZone(task.ownerId)));
       if (!nagDue(times, Date.parse(row.nagged ?? task.createdAt), this.#now())) return [];
       this.#startNagging(task.id);
       return [task];
@@ -570,7 +570,7 @@ export class Store {
       const { lockNew, maxSnooze, strictness, cameraOnly, persist } = this.settings(creatorId);
       const persistent = input.persistent ?? (persist === "all" || (persist === "locked" && lockNew));
       const seriesId = input.repeat && input.due ? this.#addSeries(input.repeat, input.due, input.timeZone) : null;
-      return this.#insert({ ...input, ...withExtras(NO_EXTRAS, { ...input, persistent }), size: input.size ?? "small", place: input.place ?? null, id: input.id ?? randomUUID(), ownerId: input.ownerId ?? creatorId, creatorId, seriesId, opensAt: null, locked: lockNew, unlockAt: null, maxSnooze, strictness, cameraOnly, steps: editSteps([], input.steps ?? []) });
+      return this.#insert({ ...input, ...withExtras(NO_EXTRAS, { ...input, persistent }), size: input.size ?? "small", place: input.place ?? null, id: input.id ?? randomUUID(), ownerId: input.ownerId ?? creatorId, creatorId, seriesId, opensAt: opensAt(input.due, input.startTime ?? null, input.timeZone), locked: lockNew, unlockAt: null, maxSnooze, strictness, cameraOnly, steps: editSteps([], input.steps ?? []) });
     });
   }
 
@@ -584,7 +584,7 @@ export class Store {
     const { id } = t;
     this.#db
       .prepare("INSERT INTO tasks (id, seriesId, title, notes, due, opensAt, proof, standard, createdAt, steps, ownerId, creatorId, locked, unlockAt, firstDue, maxSnooze, strictness, cameraOnly, place, size, extras) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
-      .run(id, t.seriesId, t.title, t.notes, t.due, t.opensAt, t.proof, t.standard, this.#iso(), JSON.stringify(t.steps), t.ownerId, t.creatorId, t.locked ? 1 : 0, t.unlockAt, t.due, t.maxSnooze, t.strictness, t.cameraOnly ? 1 : 0, t.place && JSON.stringify(t.place), t.size, JSON.stringify(withExtras(NO_EXTRAS, t)));
+      .run(id, t.seriesId, t.title, t.notes, t.due, t.opensAt, t.proof, t.standard, this.#iso(), JSON.stringify(t.steps), t.ownerId, t.creatorId, t.locked ? 1 : 0, t.unlockAt, t.due, t.maxSnooze, t.strictness, t.cameraOnly ? 1 : 0, t.place && JSON.stringify(t.place), t.size, JSON.stringify({ ...withExtras(NO_EXTRAS, t), startTime: t.due && t.startTime }));
     this.#startNagging(id);
     return this.get(id)!;
   }
@@ -594,21 +594,29 @@ export class Store {
     return this.#tx(() => {
       const task = this.get(id);
       if (!task || task.status !== "open") return null;
-      let { seriesId, opensAt } = task;
-      if (task.repeat !== input.repeat || (input.repeat && task.due !== input.due)) {
+      let { seriesId } = task;
+      const startTime = input.startTime === undefined ? task.startTime : input.startTime;
+      const newRhythm = task.repeat !== input.repeat || (input.repeat !== null && task.due !== input.due);
+      if (newRhythm) {
         // A new rhythm starts from the new due time
         if (seriesId) this.#db.prepare("DELETE FROM series WHERE id = ?").run(seriesId);
         seriesId = input.repeat && input.due ? this.#addSeries(input.repeat, input.due, input.timeZone) : null;
-        opensAt = null;
       }
+      // Putting it off doesn't move its start, so that only changes with what it's worked out from
+      const opens = !newRhythm && task.due === input.due && task.startTime === startTime ? task.opensAt : opensAt(input.due, startTime, input.timeZone, newRhythm ? null : this.#lastDue(seriesId));
       this.#db
         .prepare("UPDATE tasks SET seriesId = ?, title = ?, notes = ?, due = ?, opensAt = ?, proof = ?, standard = ?, steps = ?, ownerId = ?, reminded = reminded AND due IS ?, firstDue = coalesce(firstDue, ?), place = ?, size = ?, extras = ? WHERE id = ?")
-        .run(seriesId, input.title, input.notes, input.due, opensAt, input.proof, input.standard, JSON.stringify(input.steps ? editSteps(task.steps, input.steps) : task.steps), input.ownerId ?? task.ownerId, input.due, input.due, input.place ? JSON.stringify(input.place) : null, input.size ?? task.size, JSON.stringify(withExtras(task, input)), id);
+        .run(seriesId, input.title, input.notes, input.due, opens, input.proof, input.standard, JSON.stringify(input.steps ? editSteps(task.steps, input.steps) : task.steps), input.ownerId ?? task.ownerId, input.due, input.due, input.place ? JSON.stringify(input.place) : null, input.size ?? task.size, JSON.stringify({ ...withExtras(task, input), startTime: input.due && startTime }), id);
       if (task.due !== input.due || (input.persistent && !task.persistent)) this.#startNagging(id);
       // Whoever has it now starts for themselves
       if (task.timerAt && (input.proof !== "timer" || (input.ownerId ?? task.ownerId) !== task.ownerId)) this.setTimer(id, null);
       return this.get(id);
     });
+  }
+
+  /** When the last closed run of a repeating task was due. */
+  #lastDue(seriesId: string | null): string | null {
+    return (this.#db.prepare("SELECT MAX(due) AS due FROM tasks WHERE seriesId = ? AND status <> 'open'").get(seriesId) as { due: string | null }).due;
   }
 
   /** The latest a task can be put off to. Null: no limit. */
@@ -793,7 +801,7 @@ export class Store {
         const s = this.#db.prepare("SELECT start, timeZone, repeat FROM series WHERE id = ?").get(task.seriesId) as { start: string; timeZone: string; repeat: Repeat };
         // The next one that can still be done: runs that went by meanwhile are not piled up
         const due = nextDue(s.start, s.timeZone, s.repeat, Math.max(Date.parse(task.due), at, this.#now() - graceMs(s.repeat)));
-        const next = this.#insert({ ...task, ownerId: status === "done" ? nextTurn(task) : task.ownerId, id: randomUUID(), due, opensAt: task.due, evidence: null, steps: task.steps.filter((s) => !s.fromPhoto).map((s) => newStep({ ...s, id: undefined })) });
+        const next = this.#insert({ ...task, ownerId: status === "done" ? nextTurn(task) : task.ownerId, id: randomUUID(), due, opensAt: opensAt(due, task.startTime, s.timeZone, task.due), evidence: null, steps: task.steps.filter((s) => !s.fromPhoto).map((s) => newStep({ ...s, id: undefined })) });
         // A question to its partner is still open too
         this.#db.prepare("UPDATE tasks SET unlockAsked = ?, turnNews = ? WHERE id = ?").run(task.unlockAsked, task.rotation.length ? (status === "done" ? "turn" : "again") : null, next.id);
       } else if (task.status === "missed" && status === "done") this.#passLate(task);

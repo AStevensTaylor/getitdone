@@ -1,9 +1,10 @@
 // The HTTP side: the API and the app's own files.
 
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { createReadStream, readFileSync, statSync } from "node:fs";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { join } from "node:path";
+import { pipeline } from "node:stream/promises";
 import { z } from "zod";
 import { Busy } from "./busy.ts";
 import type { Checker } from "./checker.ts";
@@ -154,6 +155,19 @@ function readSignature(req: IncomingMessage, path: string, photo: Buffer): Signa
   return s;
 }
 
+/** The hash of a file, worked out again only when it changes. */
+const hashes = new Map<string, { of: string; hash: Promise<string> }>();
+function hashOf(path: string, { mtimeMs, size }: { mtimeMs: number; size: number }): Promise<string> {
+  const of = `${mtimeMs} ${size}`;
+  const known = hashes.get(path);
+  if (known?.of === of) return known.hash;
+  const sha = createHash("sha256");
+  const hash = pipeline(createReadStream(path), sha).then(() => sha.digest("hex"));
+  hashes.set(path, { of, hash });
+  hash.catch(() => hashes.delete(path));
+  return hash;
+}
+
 /** The type a photo really is, from its first bytes. */
 function sniff(b: Buffer): MediaType | null {
   if (b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff) return "image/jpeg";
@@ -196,15 +210,22 @@ export function createApp({ store, checker, vision, notifier, push, maps, auth, 
     return { me: me.id, people, settings: store.settings(me.id), places: store.places(me.id), tags: store.tags(me.id), open: store.open(me.id).map(withLimit), given: store.given(me.id).map(withLimit), counting: store.partnered(me.id).map(forPartner), turns: store.othersTurns(me.id).map(forTurn), closed: store.closed(me.id, 50).map(withLimit), problem: checker.problem, balance: store.shop.balance(me.id), toGive: store.shop.toGive(me.id).length, news: store.news(me.id) };
   };
 
-  /** A reward this person offers or can buy. To anyone else it doesn't exist. */
+  /** Whether this person sets up someone else's shop with them. */
+  const managesShop = (me: User, ownerId: string) => {
+    const { partnerId, partnerShop } = store.settings(ownerId);
+    return partnerShop && partnerId === me.id;
+  };
+  /** Someone's own reward, which their partner may change. One they offer to another is between those two. */
+  const isManaged = (me: User, r: Reward) => r.ownerId === r.buyerId && managesShop(me, r.ownerId);
+  /** A reward this person offers, can buy or helps to set up. To anyone else it doesn't exist. */
   const anyReward = (me: User, id: string): Reward => {
     const reward = store.shop.reward(id);
-    if (!reward || (reward.ownerId !== me.id && reward.buyerId !== me.id)) throw new HttpError(404, "That reward is gone.");
+    if (!reward || (reward.ownerId !== me.id && reward.buyerId !== me.id && !isManaged(me, reward))) throw new HttpError(404, "That reward is gone.");
     return reward;
   };
   const ownReward = (me: User, id: string): Reward => {
     const reward = anyReward(me, id);
-    if (reward.ownerId !== me.id) throw new HttpError(403, "Only the person who offers this can change it.");
+    if (reward.ownerId !== me.id && !isManaged(me, reward)) throw new HttpError(403, "Only the person who offers this can change it.");
     return reward;
   };
   const anyPurchase = (me: User, id: string): Purchase => {
@@ -243,7 +264,7 @@ export function createApp({ store, checker, vision, notifier, push, maps, auth, 
   /** One that can be worked on now. A repeating one waits for the due time of the one before. */
   const startedTask = (me: User, id: string, at: number): Task => {
     const task = myTask(me, id, at);
-    if (task.opensAt && Date.parse(task.opensAt) > at) throw new HttpError(409, "It's too early for the next one.");
+    if (task.opensAt && Date.parse(task.opensAt) > at) throw new HttpError(409, "It's too early for this one.");
     return task;
   };
 
@@ -526,7 +547,12 @@ export function createApp({ store, checker, vision, notifier, push, maps, auth, 
         if (!settings.success) throw new HttpError(400, settings.error.issues[0]!.message);
         if (change.partnerId === me.id) throw new HttpError(400, "Your partner has to be someone else.");
         if (change.partnerId) checkPerson(settings.data.partnerId ?? undefined);
-        commit(() => store.saveSettings(me.id, settings.data));
+        commit(() => {
+          const before = store.settings(me.id);
+          store.saveSettings(me.id, settings.data);
+          const { partnerId, partnerShop } = settings.data;
+          if (partnerId && partnerShop && !(before.partnerShop && before.partnerId === partnerId)) void notifier.sharedShop(partnerId, me.id);
+        });
         break;
       }
       case "POST tasks/:id/handback": {
@@ -696,25 +722,35 @@ export function createApp({ store, checker, vision, notifier, push, maps, auth, 
       case "GET shop": {
         const timeZone = new URL(req.url!, "http://localhost").searchParams.get("timeZone");
         if (!isTimeZone(timeZone)) throw new HttpError(400, "Unknown time zone");
-        return json(res, 200, store.shop.view(me.id, timeZone));
+        return json(res, 200, store.shop.view(me.id, timeZone, store.users().map((u) => u.id).filter((u) => managesShop(me, u))));
       }
       case "POST rewards": {
         const input = await readJson(req, RewardBody);
         checkPerson(input.forId);
         commit(() => {
           if (store.shop.reward(input.id)) throw new HttpError(409, "That reward has been added already.");
-          const reward = store.shop.add(me.id, input);
-          void notifier.reward(reward.buyerId, me.id, reward, `offers you this for ${reward.price} points.`);
+          const own = input.own && input.forId !== undefined && input.forId !== me.id;
+          if (own && !managesShop(me, input.forId!)) throw new HttpError(403, "You can't change this person's rewards.");
+          const reward = store.shop.add(own ? input.forId! : me.id, input);
+          void notifier.reward(reward.buyerId, me.id, reward, own ? `added this to your shop for ${reward.price} points.` : `offers you this for ${reward.price} points.`);
         });
         break;
       }
       case "PUT rewards/:id": {
         const input = await readJson(req, RewardBody);
-        commit(() => store.shop.edit(ownReward(me, id!), input));
+        commit(() => {
+          const reward = ownReward(me, id!);
+          store.shop.edit(reward, input);
+          if (reward.ownerId !== me.id) void notifier.reward(reward.ownerId, me.id, reward, "changed this in your shop.");
+        });
         break;
       }
       case "DELETE rewards/:id":
-        commit(() => store.shop.remove(ownReward(me, id!).id));
+        commit(() => {
+          const reward = ownReward(me, id!);
+          store.shop.remove(reward.id);
+          if (reward.ownerId !== me.id) void notifier.reward(reward.ownerId, me.id, reward, "took this out of your shop.");
+        });
         break;
       case "POST rewards/:id/hide": {
         const { hidden } = await readJson(req, HideBody);
@@ -803,8 +839,10 @@ export function createApp({ store, checker, vision, notifier, push, maps, auth, 
     if (path === "/getitdone.apk" && apk && (req.method === "GET" || req.method === "HEAD")) {
       const found = statSync(apk, { throwIfNoEntry: false });
       if (found?.isFile()) {
-        res.writeHead(200, { "content-type": "application/vnd.android.package-archive", "content-length": found.size, "cache-control": "no-cache" });
-        if (req.method === "HEAD") return void res.end();
+        const headers = { "content-type": "application/vnd.android.package-archive", "content-length": found.size, "cache-control": "no-cache" };
+        // The app compares this with its own, to know when there's a new version
+        if (req.method === "HEAD") return void hashOf(apk, found).then((hash) => res.writeHead(200, { ...headers, etag: `"${hash}"` }).end(), () => res.destroy());
+        res.writeHead(200, headers);
         return void createReadStream(apk).on("error", () => res.destroy()).pipe(res);
       }
     }

@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import type { AddressInfo } from "node:net";
+import { createHash } from "node:crypto";
 import { writeFileSync } from "node:fs";
 import { request } from "node:http";
 import { join } from "node:path";
@@ -551,6 +552,8 @@ test("the Android app can be downloaded once it's there", async (t) => {
   assert.equal((await call("HEAD", "/getitdone.apk")).status, 404);
   writeFileSync(apk, "an app");
   assert.equal((await call("HEAD", "/getitdone.apk")).headers.get("content-length"), "6");
+  const version = async () => (await call("HEAD", "/getitdone.apk")).headers.get("etag");
+  assert.equal(await version(), `"${createHash("sha256").update("an app").digest("hex")}"`);
   const got = await call("GET", "/getitdone.apk");
   assert.equal(got.headers.get("content-type"), "application/vnd.android.package-archive");
   assert.equal(got.data, "an app");

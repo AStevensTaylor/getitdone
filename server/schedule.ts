@@ -64,6 +64,18 @@ export function firstDue(date: string, time: string, timeZone: string, repeat: R
   return day ? iso : new Date(due.add({ days: 1 }).epochMilliseconds).toISOString();
 }
 
+/**
+ * When a task can be done from: the last `startTime` (HH:MM) before it's due, but not before `after`, when the run before
+ * it was due. Null: any time.
+ */
+export function opensAt(due: string | null, startTime: string | null, timeZone: string, after: string | null = null): string | null {
+  if (!due || !startTime) return after;
+  const end = Temporal.Instant.from(due).toZonedDateTimeISO(timeZone);
+  const sameDay = end.withPlainTime(startTime);
+  const start = sameDay.epochMilliseconds < end.epochMilliseconds ? sameDay : end.subtract({ days: 1 }).withPlainTime(startTime);
+  return new Date(Math.max(start.epochMilliseconds, after ? Date.parse(after) : 0)).toISOString();
+}
+
 /** How long past its due time a repeating task can still be done before it counts as missed. */
 export function graceMs(repeat: Repeat): number {
   return repeat === "daily" || repeat === "weekdays" ? 12 * HOUR : 24 * HOUR;

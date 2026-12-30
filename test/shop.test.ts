@@ -254,3 +254,41 @@ test("a day for something offered is the giver's, whatever time the buyer's phon
   // Midnight was ten minutes ago there
   assert.equal(shop.whyNot(me, r, r.price, "Pacific/Kiritimati"), "You can only get this once a day.");
 });
+
+test("a partner sets up someone's shop with them, once they're let in", async (t) => {
+  const { person, push } = await shopApp(t);
+  const [alice, bob, carol] = [person("Alice"), person("Bob"), person("Carol")];
+  const own = reward({ name: "A lie-in", price: 100 });
+  await alice.call("POST", "rewards", own);
+  const change = { ...own, name: "A long lie-in", price: 120 };
+  const add = (who: typeof bob, id = randomUUID()) => who.call("POST", "rewards", reward({ id, name: "A takeaway", price: 300, forId: alice.id, own: true }));
+  await alice.call("PUT", "settings", { partnerId: bob.id });
+  assert.deepEqual((await bob.shop()).managed, []);
+  assert.deepEqual([(await add(bob)).status, (await bob.call("PUT", `rewards/${own.id}`, change)).status], [403, 404]);
+
+  await alice.call("PUT", "settings", { partnerShop: true });
+  assert.match(push.sent.at(-1)!.message.body, /^Alice lets you/);
+  assert.deepEqual((await bob.shop()).managed.map((m: any) => [m.id, m.rewards.map((r: any) => [r.name, "hidden" in r])]), [[alice.id, [["A lie-in", false]]]]);
+  const added = randomUUID();
+  assert.equal((await add(bob, added)).status, 200);
+  assert.deepEqual([push.sent.at(-1)!.endpoint, push.sent.at(-1)!.message.body], [subscription("Alice").endpoint, "Bob added this to your shop for 300 points."]);
+  assert.equal((await bob.call("PUT", `rewards/${own.id}`, change)).status, 200);
+  assert.equal((await alice.shop()).rewards.find((r: any) => r.id === own.id).price, 120);
+  // It's hers: she can change it, and uses it herself. He can't buy it
+  for (let n = 0; n < 4; n++) alice.earn();
+  assert.equal((await bob.buy(added, 300)).status, 403);
+  assert.equal((await alice.buy(added, 300)).status, 200);
+  assert.equal((await alice.shop()).purchases[0].giverId, null);
+  assert.equal((await alice.call("DELETE", `rewards/${added}`)).status, 200);
+
+  // Nobody else gets in, and what others offer her stays between them
+  assert.deepEqual([(await add(carol)).status, (await carol.call("DELETE", `rewards/${own.id}`)).status], [403, 404]);
+  const offer = reward({ name: "A cake", forId: alice.id });
+  await carol.call("POST", "rewards", offer);
+  assert.equal((await bob.call("PUT", `rewards/${offer.id}`, offer)).status, 404);
+  assert.equal((await bob.shop()).managed[0].rewards.length, 1);
+
+  await alice.call("PUT", "settings", { partnerId: carol.id, partnerShop: false });
+  assert.deepEqual([(await bob.shop()).managed, (await carol.shop()).managed], [[], []]);
+  assert.equal((await bob.call("DELETE", `rewards/${own.id}`)).status, 404);
+});

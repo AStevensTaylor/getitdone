@@ -157,7 +157,7 @@ const rules = (s) => ({ locked: s?.lockNew ?? false, maxSnooze: s?.maxSnooze ?? 
 const persistNew = (s) => s?.persist === "all" || (s?.persist === "locked" && s.lockNew);
 
 /** What only some tasks have. See server/extras.ts. */
-const NO_EXTRAS = { persistent: false, partnerId: null, rotation: [], goal: null, minutes: null, tag: null, evidence: null };
+const NO_EXTRAS = { persistent: false, partnerId: null, rotation: [], goal: null, minutes: null, startTime: null, tag: null, evidence: null };
 
 function apply(view, op) {
   const [what, id, action, sub, last] = op.path.split("/");
@@ -166,7 +166,7 @@ function apply(view, op) {
   if (!id) {
     const { steps, timeZone: _, ...fields } = op.body;
     return place({
-      ...NO_EXTRAS, ...fields, ...rules(view.settings), upcoming: [], firstDue: fields.due, latestDue: null, checkIn: null, points: 0, run: 0, snoozed: 0, place: placeOf(view, null, fields.placeId), tag: tagOf(view, null, fields.tagId), timerAt: null, ownerId: fields.ownerId ?? view.me, creatorId: view.me, status: "open", opensAt: null, closedAt: null, unlockAt: null, before: null, after: null,
+      ...NO_EXTRAS, ...fields, ...rules(view.settings), upcoming: [], firstDue: fields.due, latestDue: null, checkIn: null, points: 0, run: 0, snoozed: 0, place: placeOf(view, null, fields.placeId), tag: tagOf(view, null, fields.tagId), timerAt: null, ownerId: fields.ownerId ?? view.me, creatorId: view.me, status: "open", opensAt: opensFrom(fields.due, fields.startTime), closedAt: null, unlockAt: null, before: null, after: null,
       steps: steps.map((s) => ({ ...s, done: false, photo: null })),
     });
   }
@@ -183,6 +183,7 @@ function apply(view, op) {
   if (op.method === "PUT") {
     const { steps, timeZone: _, ...fields } = op.body;
     leave();
+    if (task.due !== fields.due || task.repeat !== fields.repeat || (task.startTime ?? null) !== fields.startTime) task.opensAt = opensFrom(fields.due, fields.startTime);
     Object.assign(task, fields, { upcoming: [], place: placeOf(view, task, fields.placeId), tag: tagOf(view, task, fields.tagId), steps: steps.map((s) => task.steps.find((was) => was.id === s.id && Object.assign(was, s)) ?? { ...s, done: false, photo: null }) });
     return place(task);
   }
@@ -218,6 +219,13 @@ function when(iso) {
   if (t >= startOfDay(1) && t < startOfDay(2)) return `tomorrow ${time}`;
   return `${d.toLocaleDateString([], { weekday: "short", day: "numeric", month: "short" })} ${time}`;
 }
+/** When a task can be done from: the last `startTime` before it's due. The server's `opensAt` has the last word. */
+function opensFrom(due, startTime) {
+  if (!due || !startTime) return null;
+  const end = new Date(due), [hour, minute] = startTime.split(":").map(Number);
+  const at = (days) => new Date(end.getFullYear(), end.getMonth(), end.getDate() - days, hour, minute);
+  return (at(0) < end ? at(0) : at(1)).toISOString();
+}
 /** A date as the value of a datetime-local field. */
 const localValue = (d) => new Date(d.getTime() - d.getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
 
@@ -238,7 +246,7 @@ function render() {
   for (const t of view.open) {
     if (!t.due) anytime.push(t);
     else if (Date.parse(t.due) < now) late.push(t);
-    else if (Date.parse(t.due) < startOfDay(1)) today.push(t);
+    else if (Date.parse(t.due) < startOfDay(1) && !tooEarly(t)) today.push(t);
     else later.push(t);
   }
   const others = peopleCards({ el, change, when, person, me: state.me });
@@ -689,6 +697,15 @@ const syncStandard = () => {
   $("#where").hidden = proof !== "place";
   who.draw();
   proofFields.sync();
+  syncStart();
+};
+/** Say when a start time makes the task open. */
+const syncStart = () => {
+  const due = field("due").value, start = field("startTime");
+  start.disabled = !due;
+  const opens = due && opensFrom(new Date(due).toISOString(), start.value);
+  $("#opens").hidden = !opens;
+  if (opens) $("#opens").textContent = `It waits under "Coming up", and can be done from ${when(opens)}.${field("repeat").value ? " The same goes for each repeat." : ""}`;
 };
 const who = peopleFields(form, el, () => state);
 /** The places to pick from, with the task's own even if it's no longer on the list. */
@@ -737,6 +754,7 @@ function edit(original, copy = null) {
     field("size").value = task.size;
     field("repeat").value = task.repeat ?? "";
     field("due").value = task.due ? localValue(new Date(task.due)) : "";
+    field("startTime").value = task.startTime ?? "";
   }
   field("persistent").checked = task ? task.persistent : persistNew(state.settings);
   const people = state.people.filter((p) => p.id !== state.me);
@@ -797,6 +815,7 @@ $("#plan").onclick = async () => {
       field("size").value = plan.size;
       field("repeat").value = plan.repeat ?? "";
       field("due").value = plan.due ? localValue(new Date(plan.due)) : "";
+      field("startTime").value = plan.startTime ?? "";
       showPlaces(state.places?.find((p) => p.id === plan.placeId));
       proofFields.fill({ ...plan, tag: state.tags?.find((t) => t.id === plan.tagId) }, state.tags);
       $("#step-rows").replaceChildren(...plan.steps.map(stepRow));
@@ -858,6 +877,8 @@ form.onsubmit = async (event) => {
   const dueField = field("due").value;
   const repeat = field("repeat").value || null;
   if (repeat && !dueField) return editorError("Pick when it's first due, so it can repeat from then.");
+  const startTime = (dueField && field("startTime").value) || null;
+  if (startTime && dueField.endsWith(`T${startTime}`)) return editorError("The start time has to be different from when it's due.");
   // An untouched due time keeps its seconds, so saving other changes doesn't restart the repeats
   const untouched = editing?.due && dueField === localValue(new Date(editing.due));
   const title = field("title").value.trim();
@@ -872,6 +893,7 @@ form.onsubmit = async (event) => {
     notes: field("notes").value.trim(),
     ownerId: field("ownerId").value,
     due: untouched ? editing.due : dueField ? new Date(dueField).toISOString() : null,
+    startTime,
     repeat,
     size: field("size").value,
     persistent: field("persistent").checked,
@@ -917,6 +939,12 @@ $("#suggest").onclick = async () => {
 
 const settingsForm = $("#settings form");
 const setting = (name) => settingsForm.elements.namedItem(name);
+const showPartnerShop = () => ($("#partner-shop").hidden = !setting("partnerId").value);
+setting("partnerId").onchange = () => {
+  // They agreed to share it with the one before
+  setting("partnerShop").checked = false;
+  showPartnerShop();
+};
 $("#open-settings").onclick = () => {
   const people = state.people.filter((p) => p.id !== state.me);
   setting("partnerId").replaceChildren(new Option("Nobody", ""), ...people.map((p) => new Option(p.name, p.id)));
@@ -926,6 +954,7 @@ $("#open-settings").onclick = () => {
     if (typeof value === "boolean") setting(name).checked = value;
     else setting(name).value = value ?? "";
   }
+  showPartnerShop();
   $(".error", settingsForm).textContent = "";
   showPlaceList();
   showTagList();
@@ -942,6 +971,7 @@ settingsForm.onsubmit = async (event) => {
       strictness: setting("strictness").value,
       cameraOnly: setting("cameraOnly").checked,
       partnerId: setting("partnerId").value || null,
+      partnerShop: setting("partnerId").value !== "" && setting("partnerShop").checked,
       detail: setting("detail").value,
       photos: setting("photos").value,
       remindBefore: Number(setting("remindBefore").value),

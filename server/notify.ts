@@ -155,6 +155,11 @@ export class Notifier {
     if (to !== by) await this.#inform(to, { title: reward.name, body: `${this.#name(by)} ${what}`, tag: reward.id });
   }
 
+  /** Someone lets their partner set up their shop. */
+  async sharedShop(partnerId: string, by: string): Promise<void> {
+    await this.#inform(partnerId, { title: "Rewards", body: `${this.#name(by)} lets you set up their rewards. They're on your Rewards page.`, tag: `shop-${by}` });
+  }
+
   /** A photo's result, for one that waited long enough that the person has probably put their phone away. */
   async checked(task: Task, passed: boolean, reason: string): Promise<void> {
     await this.#inform(task.ownerId, { title: task.title, body: `${passed ? "Photo passed." : "Not done yet."} ${reason}`.slice(0, 300), tag: task.id });
