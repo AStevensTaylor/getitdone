@@ -114,6 +114,7 @@ const FILES: Record<string, [path: string, type: string]> = {
   "/icon.svg": ["assets/icon.svg", "image/svg+xml"],
   "/icon-192.png": ["assets/icon-192.png", "image/png"],
   "/icon-512.png": ["assets/icon-512.png", "image/png"],
+  "/icon-notification.png": ["assets/icon-notification.png", "image/png"],
 };
 
 async function readBody(req: IncomingMessage, limit: number): Promise<Buffer> {

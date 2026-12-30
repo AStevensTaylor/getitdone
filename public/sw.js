@@ -5,7 +5,7 @@ importScripts("/outbox.js");
 
 const SHELL = "shell";
 const PHOTOS = "photos";
-const FILES = ["/", "/app.js", "/outbox.js", "/rewards.js", "/style.css", "/manifest.webmanifest", "/icon.svg", "/icon-192.png", "/people.js", "/choose.js", "/now.js", "/calendar.js", "/snooze.js", "/review.js", "/proofs.js"];
+const FILES = ["/", "/app.js", "/outbox.js", "/rewards.js", "/style.css", "/manifest.webmanifest", "/icon.svg", "/icon-192.png", "/icon-notification.png", "/people.js", "/choose.js", "/now.js", "/calendar.js", "/snooze.js", "/review.js", "/proofs.js"];
 
 self.addEventListener("install", (event) => {
   self.skipWaiting();
@@ -66,7 +66,7 @@ self.addEventListener("sync", (event) => {
 
 self.addEventListener("push", (event) => {
   const { title, body, tag } = event.data.json();
-  event.waitUntil(Promise.all([self.registration.showNotification(title, { body, tag, renotify: true, icon: "/icon-192.png" }), tellPages()]));
+  event.waitUntil(Promise.all([self.registration.showNotification(title, { body, tag, renotify: true, icon: "/icon-192.png", badge: "/icon-notification.png" }), tellPages()]));
 });
 
 self.addEventListener("notificationclick", (event) => {
