@@ -48,7 +48,7 @@ export interface PartnerTask extends Pick<Task, "id" | "title" | "due" | "ownerI
 export type OthersTurn = Pick<Task, "id" | "title" | "due" | "ownerId" | "rotation">;
 export interface State {
   /** Not there in a list kept from before the server sent them. */
-  counting?: PartnerTask[]; turns?: OthersTurn[];
+  counting?: PartnerTask[]; turns?: OthersTurn[]; news?: Array<{ id: number; title: string; body: string }>;
   me: string; people: Array<{ id: string; name: string }>; settings: Settings; places: Place[]; tags?: Tag[];
   open: Task[]; given: Task[]; closed: Task[]; problem: string | null;
   /** Points left to spend, and how many rewards others are waiting for. Older servers leave them out. */

@@ -102,7 +102,7 @@ Copy `app/build/outputs/apk/release/app-release.apk` to `getitdone.apk` in the s
 
 For verified photos, give the server the SHA-256 fingerprint of your key's certificate, which `keytool -list -v` prints, as `ANDROID_APP_CERT`. Without it, everything else still works.
 
-Being given a task, or having one handed back, is only announced by the web app's reminders. If you use both on one phone, tasks that are due are announced twice.
+News from other people, such as being given a task or asked to unlock one, comes when the app next syncs. With the app closed that's every 15 minutes at best, so the web app's reminders are quicker. If you use both on one phone, everything is announced twice.
 
 ## The vision model
 

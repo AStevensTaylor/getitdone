@@ -8,6 +8,7 @@ import kv from "expo-sqlite/kv-store";
 import { useSyncExternalStore } from "react";
 import DeviceKey from "../modules/device-key";
 import { withChanges, type Op, type Problem, type Source, type State, type Task } from "./model";
+import { tellNews } from "./news";
 import { remind } from "./reminders";
 import { timeZone } from "./when";
 
@@ -144,6 +145,7 @@ async function run() {
       const offline = !(e instanceof ApiError) || e.status === 0;
       update({ offline, error: offline ? null : (e as Error).message });
     }
+    if (now.state) await tellNews(now.state).catch((e: unknown) => console.warn("News:", e));
     if (now.view) await remind(now.view).catch((e: unknown) => console.warn("Reminders:", e));
   } while (again);
 }

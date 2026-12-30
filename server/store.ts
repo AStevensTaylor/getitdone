@@ -167,6 +167,10 @@ CREATE TABLE IF NOT EXISTS places (
 CREATE TABLE IF NOT EXISTS tags (
   id TEXT NOT NULL, userId TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, name TEXT NOT NULL, PRIMARY KEY (id, userId)
 ) STRICT;
+-- What people were told about each other, for apps that ask instead of being sent it
+CREATE TABLE IF NOT EXISTS news (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, userId TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, at TEXT NOT NULL, title TEXT NOT NULL, body TEXT NOT NULL
+) STRICT;
 CREATE TABLE IF NOT EXISTS subscriptions (
   endpoint TEXT PRIMARY KEY, userId TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, p256dh TEXT NOT NULL, auth TEXT NOT NULL
 ) STRICT;
@@ -425,6 +429,16 @@ export class Store {
 
   saveSettings(userId: string, settings: Settings): void {
     this.#db.prepare("UPDATE users SET settings = ? WHERE id = ?").run(JSON.stringify(settings), userId);
+  }
+
+  addNews(userId: string, title: string, body: string): void {
+    this.#db.prepare("DELETE FROM news WHERE at < ?").run(new Date(this.#now() - 48 * 3_600_000).toISOString());
+    this.#db.prepare("INSERT INTO news (userId, at, title, body) VALUES (?, ?, ?, ?)").run(userId, this.#iso(), title, body);
+  }
+
+  /** The last things this person was told, oldest first. */
+  news(userId: string): Array<{ id: number; title: string; body: string }> {
+    return this.#db.prepare("SELECT * FROM (SELECT id, title, body FROM news WHERE userId = ? AND at >= ? ORDER BY id DESC LIMIT 20) ORDER BY id").all(userId, new Date(this.#now() - 48 * 3_600_000).toISOString()) as unknown as Array<{ id: number; title: string; body: string }>;
   }
 
   subscribe(userId: string, s: Subscription): void {

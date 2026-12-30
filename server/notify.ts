@@ -79,6 +79,12 @@ export class Notifier {
     );
   }
 
+  /** Tell someone something their phone can't work out for itself. The Android app has no push, so it reads this later. */
+  async #inform(userId: string, message: Message): Promise<void> {
+    this.#store.addNews(userId, message.title, message.body);
+    await this.#tell(userId, message);
+  }
+
   /** Tell people about tasks that have just come due. */
   async due(): Promise<void> {
     await Promise.all([this.news(), ...this.#store.takeDue().map((t) => this.#tell(t.ownerId, { title: t.title, body: dueIn(Date.parse(t.due!) - Date.now()), tag: t.id }))]);
@@ -88,25 +94,25 @@ export class Notifier {
   async news(by?: string): Promise<void> {
     const turns = this.#store.takeTurns().filter(({ task }) => task.ownerId !== by);
     await Promise.all([
-      ...turns.map(({ task, news }) => this.#tell(task.ownerId, { title: task.title, body: news === "turn" ? "It's your turn next." : "The last one wasn't done, so it's still your turn.", tag: task.id })),
-      ...this.#store.takeMissed().map((t) => this.#tell(t.partnerId!, { title: t.title, body: t.status === "missed" ? `${this.#name(t.ownerId)} missed this.` : `${this.#name(t.ownerId)} hasn't done this. It was due over a day ago.`, tag: `partner-${t.id}` })),
+      ...turns.map(({ task, news }) => this.#inform(task.ownerId, { title: task.title, body: news === "turn" ? "It's your turn next." : "The last one wasn't done, so it's still your turn.", tag: task.id })),
+      ...this.#store.takeMissed().map((t) => this.#inform(t.partnerId!, { title: t.title, body: t.status === "missed" ? `${this.#name(t.ownerId)} missed this.` : `${this.#name(t.ownerId)} hasn't done this. It was due over a day ago.`, tag: `partner-${t.id}` })),
     ]);
   }
 
   async unlockAsked(task: Task): Promise<void> {
-    await this.#tell(task.partnerId!, { title: task.title, body: `${this.#name(task.creatorId)} asks you to agree to unlock this.`, tag: `partner-${task.id}` });
+    await this.#inform(task.partnerId!, { title: task.title, body: `${this.#name(task.creatorId)} asks you to agree to unlock this.`, tag: `partner-${task.id}` });
   }
 
   async unlockAnswered(task: Task, agreed: boolean): Promise<void> {
-    await this.#tell(task.creatorId, { title: task.title, body: agreed ? `${this.#name(task.partnerId!)} agreed, so it's unlocked.` : `${this.#name(task.partnerId!)} didn't agree, so it stays locked.`, tag: task.id });
+    await this.#inform(task.creatorId, { title: task.title, body: agreed ? `${this.#name(task.partnerId!)} agreed, so it's unlocked.` : `${this.#name(task.partnerId!)} didn't agree, so it stays locked.`, tag: task.id });
   }
 
   async steppedDown(task: Task): Promise<void> {
-    await this.#tell(task.creatorId, { title: task.title, body: `${this.#name(task.partnerId!)} is no longer your partner for this.${task.unlockAsked ? " It unlocks in 24 hours." : ""}`, tag: task.id });
+    await this.#inform(task.creatorId, { title: task.title, body: `${this.#name(task.partnerId!)} is no longer your partner for this.${task.unlockAsked ? " It unlocks in 24 hours." : ""}`, tag: task.id });
   }
 
   async leftTurns(task: Task, by: string): Promise<void> {
-    await this.#tell(task.creatorId, { title: task.title, body: `${this.#name(by)} has stopped taking turns.`, tag: `turns-${task.id}` });
+    await this.#inform(task.creatorId, { title: task.title, body: `${this.#name(by)} has stopped taking turns.`, tag: `turns-${task.id}` });
   }
 
   /** Tell people on Sunday evening that their weekly review is there. */
@@ -133,25 +139,25 @@ export class Notifier {
   }
 
   async given(task: Task): Promise<void> {
-    if (task.ownerId !== task.creatorId) await this.#tell(task.ownerId, { title: task.title, body: `${this.#name(task.creatorId)} gave you this task.`, tag: task.id });
+    if (task.ownerId !== task.creatorId) await this.#inform(task.ownerId, { title: task.title, body: `${this.#name(task.creatorId)} gave you this task.`, tag: task.id });
   }
 
   async handedBack(task: Task, by: string): Promise<void> {
-    await this.#tell(task.creatorId, { title: task.title, body: `${this.#name(by)} handed this back to you.`, tag: task.id });
+    await this.#inform(task.creatorId, { title: task.title, body: `${this.#name(by)} handed this back to you.`, tag: task.id });
   }
 
   async done(task: Task): Promise<void> {
-    if (task.ownerId !== task.creatorId) await this.#tell(task.creatorId, { title: task.title, body: `${this.#name(task.ownerId)} has done this.`, tag: task.id });
+    if (task.ownerId !== task.creatorId) await this.#inform(task.creatorId, { title: task.title, body: `${this.#name(task.ownerId)} has done this.`, tag: task.id });
   }
 
   /** News about a reward one person offers another: `what` they did with it. */
   async reward(to: string, by: string, reward: { id: string; name: string }, what: string): Promise<void> {
-    if (to !== by) await this.#tell(to, { title: reward.name, body: `${this.#name(by)} ${what}`, tag: reward.id });
+    if (to !== by) await this.#inform(to, { title: reward.name, body: `${this.#name(by)} ${what}`, tag: reward.id });
   }
 
   /** A photo's result, for one that waited long enough that the person has probably put their phone away. */
   async checked(task: Task, passed: boolean, reason: string): Promise<void> {
-    await this.#tell(task.ownerId, { title: task.title, body: `${passed ? "Photo passed." : "Not done yet."} ${reason}`.slice(0, 300), tag: task.id });
+    await this.#inform(task.ownerId, { title: task.title, body: `${passed ? "Photo passed." : "Not done yet."} ${reason}`.slice(0, 300), tag: task.id });
   }
 
   #name(userId: string): string {

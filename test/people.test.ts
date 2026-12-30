@@ -378,3 +378,17 @@ test("the calendar only has someone's own turns", async (t) => {
   const task = store.add(input({ due: "2026-03-02T18:00:00.000Z", repeat: "weekly", rotation: [store.me, bob], timeZone: "UTC" }));
   assert.deepEqual(store.upcoming(task), ["2026-03-16T18:00:00.000Z", "2026-03-30T18:00:00.000Z"]);
 });
+
+test("news from others waits for the phone, and only its own person sees it", async (t) => {
+  const { store } = clockStore(t, "2026-03-02T08:00:00Z");
+  const bob = store.signIn("bob@example.com", "Bob").id;
+  await new Notifier(store, new FakePush()).given(store.add(input({ title: "Bins", ownerId: bob })));
+  assert.deepEqual(store.news(bob).map((n) => [n.title, n.body]), [["Bins", "Alice gave you this task."]]);
+  assert.deepEqual(store.news(store.me), []);
+});
+test("news is only kept for two days", (t) => {
+  const { store, set } = clockStore(t, "2026-03-02T08:00:00Z");
+  store.addNews(store.me, "Bins", "Bob has done this.");
+  set("2026-03-04T09:00:00Z");
+  assert.deepEqual(store.news(store.me), []);
+});

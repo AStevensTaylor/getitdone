@@ -94,7 +94,7 @@ export function onReviewTapped(open: () => void): () => void {
   return () => sub.remove();
 }
 
-async function allowed() {
+export async function allowed() {
   const { granted, canAskAgain } = await Notifications.getPermissionsAsync();
   return granted || (canAskAgain && (await Notifications.requestPermissionsAsync()).granted);
 }

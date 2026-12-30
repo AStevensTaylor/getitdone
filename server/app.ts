@@ -193,7 +193,7 @@ export function createApp({ store, checker, vision, notifier, push, maps, auth, 
     const people = store.users().map(({ id, name }) => ({ id, name }));
     // Whoever gets a task learns the name of the place, but not where someone else's home is
     const withLimit = (t: TaskView) => ({ ...t, latestDue: store.latestDue(t), upcoming: store.upcoming(t), points: t.status === "done" ? store.pointsOf(t.id) : 0, run: t.seriesId ? store.runOf(t.seriesId, t.ownerId) : 0, place: t.place && (t.creatorId === me.id ? t.place : { id: t.place.id, name: t.place.name }), tag: hideTag(me, t) });
-    return { me: me.id, people, settings: store.settings(me.id), places: store.places(me.id), tags: store.tags(me.id), open: store.open(me.id).map(withLimit), given: store.given(me.id).map(withLimit), counting: store.partnered(me.id).map(forPartner), turns: store.othersTurns(me.id).map(forTurn), closed: store.closed(me.id, 50).map(withLimit), problem: checker.problem, balance: store.shop.balance(me.id), toGive: store.shop.toGive(me.id).length };
+    return { me: me.id, people, settings: store.settings(me.id), places: store.places(me.id), tags: store.tags(me.id), open: store.open(me.id).map(withLimit), given: store.given(me.id).map(withLimit), counting: store.partnered(me.id).map(forPartner), turns: store.othersTurns(me.id).map(forTurn), closed: store.closed(me.id, 50).map(withLimit), problem: checker.problem, balance: store.shop.balance(me.id), toGive: store.shop.toGive(me.id).length, news: store.news(me.id) };
   };
 
   /** A reward this person offers or can buy. To anyone else it doesn't exist. */
