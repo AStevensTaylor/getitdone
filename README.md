@@ -15,6 +15,7 @@ A to-do list that checks your work. One small server holds your tasks and photos
 - **Locked tasks**: a locked task can't be changed, skipped or deleted, only done. Unlocking takes 24 hours.
 - **Several people**: everyone has their own list, and can give tasks to others.
 - **Works offline**: carry on without a connection, photos included. Changes go out when you're back.
+- **Hard to keep putting off**: tasks can keep reminding you until they're done, putting one off again asks what's in the way, and a weekly review shows what's stuck.
 - **Reminders**: a notification when something is due, when you're given a task, or when a slow photo check finishes.
 
 ## Run it
@@ -129,6 +130,14 @@ A task keeps the lock, limit and strictness it was added with. Loosening the set
 Each task has a size, from tiny (10 points) to huge (80). The model suggests one when it plans a task. Proof by photo or by being there is worth half as much again. A task done after its first due time is worth half, so putting it off costs points.
 
 A streak counts the days in a row on which you did something. A day with nothing due doesn't break it; a day you let something slip does. Repeating tasks show how many times in a row you've done them. Points stay when you delete a task, without a record of what it was.
+
+## Putting things off
+
+A task with "Keep reminding me until it's done" reminds you 3 hours and 1 hour before it's due, when it's due, every 15 minutes for the next hour, and then every hour for two days. It's quiet from 22:00 to 08:00 where you are, except within an hour of a task that's due in those hours. A photo that's waiting for its check pauses it. By default it's on for locked tasks only; you can change that in Settings.
+
+When a task has been put off twice, the next time asks what's in the way and offers something that fits: breaking it down, making it smaller or dropping it. You can always put it off anyway. The server keeps your reasons after the task is deleted, but not what the task was.
+
+The weekly review, under Progress, shows the last seven days, what you put off most and why, and one thing to try. It's worked out by simple rules, not by the model. A notification on Sunday at 18:00 says it's ready, unless you turn that off.
 
 ## Checking in at a place
 

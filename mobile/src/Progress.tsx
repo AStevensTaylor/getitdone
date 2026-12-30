@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { Pressable, View } from "react-native";
 import { api } from "./data";
-import { Page, T, useTheme } from "./ui";
+import { Button, Page, T, useTheme } from "./ui";
 import { timeZone } from "./when";
 
 interface Day { date: string; points: number; done: number }
@@ -10,7 +10,7 @@ const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
 const dayName = (d: Day) => new Date(`${d.date}T12:00:00`).toLocaleDateString([], { weekday: "short", day: "numeric", month: "short" });
 const describe = (d: Day) => `${dayName(d)}: ${plural(d.points, "point")}, ${plural(d.done, "task")} done`;
 
-export function Progress({ onClose }: { onClose: () => void }) {
+export function Progress({ onClose, onReview }: { onClose: () => void; onReview: () => void }) {
   const c = useTheme();
   const [stats, setStats] = useState<Stats | null>(null);
   const [error, setError] = useState("");
@@ -26,7 +26,7 @@ export function Progress({ onClose }: { onClose: () => void }) {
       ]
     : [];
   return (
-    <Page title="Progress" onClose={onClose}>
+    <Page title="Progress" onClose={onClose} footer={<Button label="Weekly review" onPress={onReview} />}>
       {!!error && <T kind="error">{error}</T>}
       {stats && (
         <>

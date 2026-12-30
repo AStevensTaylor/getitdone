@@ -13,3 +13,10 @@ android {
     versionName "0.1.0"
   }
 }
+
+// Expo's packages come ready built, so there's no project to depend on. The app itself brings this one along
+def notifications = new groovy.json.JsonSlurper().parse(file("$rootDir/../node_modules/expo-notifications/package.json")).version
+dependencies {
+  compileOnly "host.exp.exponent:expo.modules.notifications:$notifications"
+  compileOnly 'androidx.core:core:1.17.0'
+}

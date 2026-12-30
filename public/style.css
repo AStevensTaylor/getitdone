@@ -76,7 +76,12 @@ dialog h2 { margin: 0 0 12px; font-size: 1.15rem; }
 #places li { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 #plan-photo { display: flex; align-items: center; gap: 10px; }
 #plan-photo img { width: 96px; height: 72px; object-fit: cover; border-radius: 8px; }
-#stats h3 { margin: 16px 0 0; font-size: .95rem; }
+#stats h3, #review h3 { margin: 16px 0 0; font-size: .95rem; }
+#review ul { margin: 4px 0 0; padding-left: 20px; overflow-wrap: anywhere; }
+#review p { margin: 4px 0 0; overflow-wrap: anywhere; }
+#snooze h2:focus { outline: none; }
+#snooze p { margin: -4px 0 12px; }
+#persistent { margin-bottom: 12px; }
 .numbers { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px 8px; }
 .numbers b { display: block; font-size: 1.4rem; line-height: 1.2; }
 .numbers span { color: var(--soft); font-size: .85rem; }

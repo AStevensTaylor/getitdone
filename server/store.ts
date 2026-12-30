@@ -6,7 +6,9 @@ import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { DeviceKey } from "./attestation.ts";
 import { NO_EXTRAS, withExtras, type ExtraInput, type Extras, type Tag } from "./extras.ts";
+import { hourIn, nagDue, nagTimes } from "./nag.ts";
 import type { CheckIn, Place } from "./place.ts";
+import { daysAgo, review, reviewDay, type Ended, type PutOff, type Reason, type Review } from "./review.ts";
 import type { Signature, Source } from "./signature.ts";
 import { graceMs, nextDue, type Repeat } from "./schedule.ts";
 import { pointsFor, summarise, type Result, type Size, type Stats } from "./stats.ts";
@@ -185,12 +187,17 @@ CREATE TABLE IF NOT EXISTS checks (
   verdict TEXT NOT NULL, reason TEXT NOT NULL, missing TEXT NOT NULL, createdAt TEXT NOT NULL
 ) STRICT;
 CREATE INDEX IF NOT EXISTS checks_photo ON checks(photoId);
+-- Each time a task was put off, and why. Like results, this outlives the task and doesn't say what it was
+CREATE TABLE IF NOT EXISTS snoozes (
+  id INTEGER PRIMARY KEY, taskId TEXT NOT NULL, userId TEXT NOT NULL, reason TEXT, at TEXT NOT NULL
+) STRICT;
+CREATE INDEX IF NOT EXISTS snoozes_user ON snoozes(userId, at);
 `;
 
 const SELECT_TASK = "SELECT t.*, s.repeat FROM tasks t LEFT JOIN series s ON s.id = t.seriesId";
 
 const asTask = (row: unknown): Task => {
-  const { reminded: _, extras, ...r } = row as Omit<Task, "steps" | "locked" | "cameraOnly" | "place" | "checkIn" | keyof Extras> & { extras: string; steps: string; place: string | null; checkIn: string | null; reminded: number; locked: number; cameraOnly: number };
+  const { reminded: _, nagged: __, extras, ...r } = row as Omit<Task, "steps" | "locked" | "cameraOnly" | "place" | "checkIn" | keyof Extras> & { extras: string; steps: string; place: string | null; checkIn: string | null; reminded: number; nagged: string | null; locked: number; cameraOnly: number };
   return { ...r, ...NO_EXTRAS, ...(JSON.parse(extras) as Partial<Extras>), locked: r.locked === 1, cameraOnly: r.cameraOnly === 1, place: r.place ? (JSON.parse(r.place) as Place) : null, checkIn: r.checkIn ? (JSON.parse(r.checkIn) as CheckIn) : null, steps: JSON.parse(r.steps) as Step[] };
 };
 const newStep = ({ id, title, needsPhoto }: StepInput, fromPhoto = false): Step => ({ id: id ?? randomUUID(), title, needsPhoto, done: false, fromPhoto });
@@ -241,6 +248,10 @@ export class Store {
     this.#addColumn("tasks", "size", "TEXT NOT NULL DEFAULT 'small'");
     this.#addColumn("tasks", "snoozed", "INTEGER NOT NULL DEFAULT 0");
     this.#addColumn("tasks", "extras", "TEXT NOT NULL DEFAULT '{}'");
+    // When a task that keeps reminding last did, or began to. And what it takes to know when it's night for someone
+    this.#addColumn("tasks", "nagged", "TEXT");
+    this.#addColumn("users", "timeZone", "TEXT");
+    this.#addColumn("users", "reviewed", "TEXT");
     this.#now = now;
     // Tasks closed before there were points
     for (const row of this.#db.prepare(`${SELECT_TASK} WHERE t.status <> 'open' AND t.ownerId IS NOT NULL AND t.id NOT IN (SELECT taskId FROM results)`).all()) this.#addResult(asTask(row));
@@ -332,6 +343,15 @@ export class Store {
     return Settings.parse(JSON.parse(row?.settings ?? "{}"));
   }
 
+  /** Where someone is, as their device last said. */
+  setTimeZone(userId: string, timeZone: string): void {
+    this.#db.prepare("UPDATE users SET timeZone = ? WHERE id = ? AND timeZone IS NOT ?").run(timeZone, userId, timeZone);
+  }
+
+  timeZone(userId: string): string {
+    return (this.#db.prepare("SELECT timeZone FROM users WHERE id = ?").get(userId) as { timeZone: string | null } | undefined)?.timeZone ?? "UTC";
+  }
+
   addDevice(userId: string, key: DeviceKey): void {
     this.#db.prepare("INSERT OR REPLACE INTO devices (point, userId, level, addedAt) VALUES (?, ?, ?, ?)").run(key.point, userId, key.level, this.#iso());
   }
@@ -356,6 +376,7 @@ export class Store {
   setExtras(id: string, change: Partial<Extras>): void {
     const task = this.get(id);
     if (task) this.#db.prepare("UPDATE tasks SET extras = ? WHERE id = ?").run(JSON.stringify(withExtras(task, change)), id);
+    if (task && change.persistent && !task.persistent) this.#startNagging(id);
   }
 
   setCheckIn(id: string, checkIn: CheckIn): void {
@@ -383,7 +404,8 @@ export class Store {
   /**
    * Tasks that have come due, or will within the time their person wants to be told ahead, and that nobody has been
    * told about, each given out once. Leaves out those that came due
-   * long ago, while the server was off, and those with a photo already in.
+   * long ago, while the server was off, and those with a photo already in. Tasks that keep reminding are given out
+   * again each time they should.
    */
   takeDue(): Task[] {
     return this.#tx(() => {
@@ -395,7 +417,58 @@ export class Store {
         .filter((t) => Date.parse(t.due!) - (ahead.get(t.ownerId) ?? 0) <= this.#now());
       for (const t of rows) this.#db.prepare("UPDATE tasks SET reminded = 1 WHERE id = ?").run(t.id);
       const sent = new Set(this.waitingPhotos().filter((p) => p.kind === "after").map((p) => p.taskId));
-      return rows.filter((t) => t.ownerId && !sent.has(t.id) && this.#now() - Date.parse(t.due!) < 6 * 3_600_000);
+      return [...rows.filter((t) => !t.persistent && t.ownerId && !sent.has(t.id) && this.#now() - Date.parse(t.due!) < 6 * 3_600_000), ...this.#takeNagging(ahead)];
+    });
+  }
+
+  #takeNagging(ahead: Map<string, number>): Task[] {
+    const rows = this.#db.prepare(`${SELECT_TASK} WHERE t.status = 'open' AND t.due IS NOT NULL AND t.ownerId IS NOT NULL AND t.extras ->> 'persistent'`).all() as Array<{ nagged: string | null }>;
+    // While a photo is being checked, they may be done
+    const waiting = new Set(this.waitingPhotos().filter((p) => p.kind !== "before").map((p) => p.taskId));
+    return rows.flatMap((row) => {
+      const task = asTask(row);
+      if (waiting.has(task.id)) return [];
+      const times = nagTimes({ due: task.due!, repeat: task.repeat }, ahead.get(task.ownerId) ?? 0, hourIn(this.timeZone(task.ownerId)));
+      if (!nagDue(times, Date.parse(row.nagged ?? task.createdAt), this.#now())) return [];
+      this.#startNagging(task.id);
+      return [task];
+    });
+  }
+
+  /** From now on: times to remind that have gone by already don't count. */
+  #startNagging(id: string): void {
+    this.#db.prepare("UPDATE tasks SET nagged = ? WHERE id = ?").run(this.#iso(), id);
+  }
+
+  review(userId: string, timeZone: string): Review {
+    const from = daysAgo(6, timeZone, this.#now());
+    const ended = this.#db
+      .prepare("SELECT r.status, t.title, r.seriesId, r.due, r.closedAt FROM results r LEFT JOIN tasks t ON t.id = r.taskId WHERE r.userId = ? AND r.closedAt >= ? AND r.status <> 'skipped' ORDER BY r.closedAt DESC")
+      .all(userId, new Date(from).toISOString()) as unknown as Ended[];
+    // Only their own reasons, not those of whoever else put it off
+    const putOff = this.#db
+      .prepare(
+        `SELECT t.id, t.title, t.snoozed, t.due,
+           (SELECT s.reason FROM snoozes s WHERE s.taskId = t.id AND s.userId = t.ownerId AND s.reason IS NOT NULL GROUP BY s.reason ORDER BY COUNT(*) DESC, MAX(s.id) DESC LIMIT 1) AS reason
+         FROM tasks t WHERE t.status = 'open' AND t.ownerId = ? AND t.snoozed > 0 ORDER BY t.snoozed DESC, t.firstDue LIMIT 5`,
+      )
+      .all(userId) as unknown as PutOff[];
+    const reasons = this.#db
+      .prepare("SELECT reason, COUNT(*) AS count FROM snoozes WHERE userId = ? AND reason IS NOT NULL AND at >= ? GROUP BY reason ORDER BY count DESC, MAX(id) DESC LIMIT 3")
+      .all(userId, new Date(daysAgo(29, timeZone, this.#now())).toISOString()) as Array<{ reason: Reason; count: number }>;
+    return review(ended, putOff, reasons, Temporal.Instant.fromEpochMilliseconds(from).toZonedDateTimeISO(timeZone).toPlainDate().toString());
+  }
+
+  /** The people to tell that it's time for the weekly review, each given out once a week. */
+  takeReviews(): string[] {
+    return this.#tx(() => {
+      const rows = this.#db.prepare("SELECT id, timeZone, reviewed FROM users WHERE timeZone IS NOT NULL").all() as Array<{ id: string; timeZone: string; reviewed: string | null }>;
+      return rows.flatMap(({ id, timeZone, reviewed }) => {
+        const day = reviewDay(timeZone, this.#now());
+        if (!day || day === reviewed || !this.settings(id).weeklyReview) return [];
+        this.#db.prepare("UPDATE users SET reviewed = ? WHERE id = ?").run(day, id);
+        return [id];
+      });
     });
   }
 
@@ -439,9 +512,10 @@ export class Store {
 
   add(input: TaskInput, creatorId: string): Task {
     return this.#tx(() => {
-      const { lockNew, maxSnooze, strictness, cameraOnly } = this.settings(creatorId);
+      const { lockNew, maxSnooze, strictness, cameraOnly, persist } = this.settings(creatorId);
+      const persistent = input.persistent ?? (persist === "all" || (persist === "locked" && lockNew));
       const seriesId = input.repeat && input.due ? this.#addSeries(input.repeat, input.due, input.timeZone) : null;
-      return this.#insert({ ...input, ...withExtras(NO_EXTRAS, input), size: input.size ?? "small", place: input.place ?? null, id: input.id ?? randomUUID(), ownerId: input.ownerId ?? creatorId, creatorId, seriesId, opensAt: null, locked: lockNew, unlockAt: null, maxSnooze, strictness, cameraOnly, steps: editSteps([], input.steps ?? []) });
+      return this.#insert({ ...input, ...withExtras(NO_EXTRAS, { ...input, persistent }), size: input.size ?? "small", place: input.place ?? null, id: input.id ?? randomUUID(), ownerId: input.ownerId ?? creatorId, creatorId, seriesId, opensAt: null, locked: lockNew, unlockAt: null, maxSnooze, strictness, cameraOnly, steps: editSteps([], input.steps ?? []) });
     });
   }
 
@@ -456,6 +530,7 @@ export class Store {
     this.#db
       .prepare("INSERT INTO tasks (id, seriesId, title, notes, due, opensAt, proof, standard, createdAt, steps, ownerId, creatorId, locked, unlockAt, firstDue, maxSnooze, strictness, cameraOnly, place, size, extras) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
       .run(id, t.seriesId, t.title, t.notes, t.due, t.opensAt, t.proof, t.standard, this.#iso(), JSON.stringify(t.steps), t.ownerId, t.creatorId, t.locked ? 1 : 0, t.unlockAt, t.due, t.maxSnooze, t.strictness, t.cameraOnly ? 1 : 0, t.place && JSON.stringify(t.place), t.size, JSON.stringify(withExtras(NO_EXTRAS, t)));
+    this.#startNagging(id);
     return this.get(id)!;
   }
 
@@ -474,6 +549,7 @@ export class Store {
       this.#db
         .prepare("UPDATE tasks SET seriesId = ?, title = ?, notes = ?, due = ?, opensAt = ?, proof = ?, standard = ?, steps = ?, ownerId = ?, reminded = reminded AND due IS ?, firstDue = coalesce(firstDue, ?), place = ?, size = ?, extras = ? WHERE id = ?")
         .run(seriesId, input.title, input.notes, input.due, opensAt, input.proof, input.standard, JSON.stringify(input.steps ? editSteps(task.steps, input.steps) : task.steps), input.ownerId ?? task.ownerId, input.due, input.due, input.place ? JSON.stringify(input.place) : null, input.size ?? task.size, JSON.stringify(withExtras(task, input)), id);
+      if (task.due !== input.due || (input.persistent && !task.persistent)) this.#startNagging(id);
       return this.get(id);
     });
   }
@@ -491,8 +567,10 @@ export class Store {
   }
 
   /** Put an open task off, this time only: a repeating one keeps its rhythm. */
-  snooze(id: string, until: string): void {
+  snooze(id: string, until: string, by: string, reason: Reason | null = null, at = this.#now()): void {
     this.#db.prepare("UPDATE tasks SET due = ?, reminded = 0, snoozed = snoozed + 1 WHERE id = ? AND status = 'open'").run(until, id);
+    this.#db.prepare("INSERT INTO snoozes (taskId, userId, reason, at) VALUES (?, ?, ?, ?)").run(id, by, reason, new Date(at).toISOString());
+    this.#startNagging(id);
   }
 
   /** Lock an open task, for good or until `unlockAt`. */

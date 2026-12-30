@@ -53,10 +53,11 @@ export class WebPush implements Push {
   }
 }
 
-function dueIn(ms: number): string {
+export function dueIn(ms: number): string {
   const minutes = Math.round(ms / 60_000);
-  if (minutes < 2) return "It's due now.";
   const hours = Math.round(minutes / 60);
+  if (minutes <= -2) return minutes > -60 ? `It was due ${-minutes} minutes ago.` : hours === -1 ? "It was due an hour ago." : `It was due ${-hours} hours ago.`;
+  if (minutes < 2) return "It's due now.";
   return minutes < 90 ? `It's due in ${minutes} minutes.` : `It's due in ${hours} hours.`;
 }
 
@@ -80,6 +81,11 @@ export class Notifier {
   /** Tell people about tasks that have just come due. */
   async due(): Promise<void> {
     await Promise.all(this.#store.takeDue().map((t) => this.#tell(t.ownerId, { title: t.title, body: dueIn(Date.parse(t.due!) - Date.now()), tag: t.id })));
+  }
+
+  /** Tell people on Sunday evening that their weekly review is there. */
+  async review(): Promise<void> {
+    await Promise.all(this.#store.takeReviews().map((id) => this.#tell(id, { title: "Weekly review", body: "See how your week went, and one thing to try.", tag: "review" })));
   }
 
   async given(task: Task): Promise<void> {

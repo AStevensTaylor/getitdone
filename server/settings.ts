@@ -23,6 +23,8 @@ export const Settings = z.object({
   persist: z.enum(["none", "locked", "all"]).default("locked"),
   /** Who new tasks are accountable to: see ExtraInput. */
   partnerId: z.string().nullable().default(null),
+  /** A notification on Sunday evenings that the weekly review is ready. */
+  weeklyReview: z.boolean().default(true),
 });
 export type Settings = z.infer<typeof Settings>;
 

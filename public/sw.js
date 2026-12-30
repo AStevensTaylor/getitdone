@@ -5,7 +5,7 @@ importScripts("/outbox.js");
 
 const SHELL = "shell";
 const PHOTOS = "photos";
-const FILES = ["/", "/app.js", "/outbox.js", "/style.css", "/manifest.webmanifest", "/icon.svg", "/icon-192.png"];
+const FILES = ["/", "/app.js", "/snooze.js", "/review.js", "/outbox.js", "/style.css", "/manifest.webmanifest", "/icon.svg", "/icon-192.png"];
 
 self.addEventListener("install", (event) => {
   self.skipWaiting();
@@ -71,7 +71,12 @@ self.addEventListener("push", (event) => {
 
 self.addEventListener("notificationclick", (event) => {
   event.notification.close();
+  const review = event.notification.tag === "review";
   event.waitUntil(
-    self.clients.matchAll({ type: "window" }).then((pages) => (pages[0] ? pages[0].focus() : self.clients.openWindow("/"))),
+    self.clients.matchAll({ type: "window" }).then((pages) => {
+      if (!pages[0]) return self.clients.openWindow(review ? "/#review" : "/");
+      if (review) pages[0].postMessage("review");
+      return pages[0].focus();
+    }),
   );
 });

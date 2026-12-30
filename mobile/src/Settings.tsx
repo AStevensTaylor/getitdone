@@ -38,11 +38,13 @@ export function Settings({ onClose, onServer }: { onClose: () => void; onServer:
       <Tick label="Lock every task when I add it" checked={v.lockNew} onChange={(lockNew) => set({ lockNew })} />
       <Tick label="Only accept photos taken in the app" checked={v.cameraOnly} onChange={(cameraOnly) => set({ cameraOnly })} />
       <Choice<number | null> label="Tasks can be put off" value={v.maxSnooze} onChange={(maxSnooze) => set({ maxSnooze })} options={[[0, "Not at all"], [1, "1 hour"], [3, "3 hours"], [24, "1 day"], [72, "3 days"], [168, "1 week"], [null, "As long as I like"]]} />
+      <Choice<Values["persist"]> label="Keep reminding me until it's done" value={v.persist} onChange={(persist) => set({ persist })} options={[["none", "Only when I say so"], ["locked", "For locked tasks"], ["all", "For every task"]]} />
       <Choice label="Photo checks" value={v.strictness} onChange={(strictness) => set({ strictness })} options={[["lenient", "Lenient"], ["normal", "Normal"], ["strict", "Strict"]]} />
       <T kind="heading">Planning</T>
       <Choice label="Break tasks down" value={v.detail} onChange={(detail) => set({ detail })} options={[["none", "Never, unless I ask"], ["few", "A few big steps"], ["normal", "When it helps"], ["many", "Lots of small steps"]]} />
       <Choice label="Ask for photos" value={v.photos} onChange={(photos) => set({ photos })} options={[["fewer", "As little as possible"], ["normal", "When it helps"], ["more", "Whenever possible"]]} />
       <Choice label="Remind me" value={v.remindBefore} onChange={(remindBefore) => set({ remindBefore })} options={[[0, "When it's due"], [15, "15 minutes before"], [60, "1 hour before"], [180, "3 hours before"], [1440, "1 day before"]]} />
+      <Tick label="Tell me on Sunday evening when my weekly review is ready" checked={v.weeklyReview} onChange={(weeklyReview) => set({ weeklyReview })} />
       <T kind="heading">Places</T>
       {state!.places.map((p) => (
         <View key={p.id} style={[s.row, { justifyContent: "space-between" }]}>

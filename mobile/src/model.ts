@@ -33,7 +33,7 @@ export interface Task extends Extras {
 }
 export interface Settings {
   lockNew: boolean; maxSnooze: number | null; strictness: string; cameraOnly: boolean; detail: string; photos: string; remindBefore: number;
-  persist: "none" | "locked" | "all"; partnerId: string | null;
+  persist: "none" | "locked" | "all"; partnerId: string | null; weeklyReview: boolean;
 }
 export interface State {
   me: string; people: Array<{ id: string; name: string }>; settings: Settings; places: Place[];
@@ -52,6 +52,8 @@ export interface Op {
 export interface Problem { taskId: string; title: string; message: string }
 
 export const photoProof = (t: Pick<Task, "proof">) => t.proof === "photo" || t.proof === "before_after";
+/** Whether a new task keeps reminding, when nobody said. */
+export const persistNew = (v: Settings) => v.persist === "all" || (v.persist === "locked" && v.lockNew);
 export const time = (iso: string | null) => (iso ? Date.parse(iso) : Infinity);
 
 export function withChanges(state: State, ops: Op[]): State {
@@ -101,9 +103,9 @@ function apply(view: State, op: Op): void {
   else if (step) step.done = (op.body as { done: boolean }).done;
   else if (action === "done" || action === "checkin") close("done");
   else if (action === "skip") close("skipped");
-  else if (action === "snooze") task.due = (op.body as { until: string }).until;
+  else if (action === "snooze") Object.assign(task, { due: (op.body as { until: string }).until, snoozed: task.snoozed + 1 });
   else if (action === "handback") leave();
-  else if (action === "lock") Object.assign(task, { locked: true, unlockAt: null });
+  else if (action === "lock") Object.assign(task, { persistent: task.persistent || (!task.locked && view.settings.persist === "locked"), locked: true, unlockAt: null });
   else if (action === "unlock") task.unlockAt ??= new Date(op.at + 24 * 3_600_000).toISOString();
 }
 
