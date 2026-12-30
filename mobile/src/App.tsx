@@ -1,12 +1,14 @@
-import { useEffect, useMemo, useState } from "react";
-import { AppState, RefreshControl, ScrollView, View } from "react-native";
+import { useEffect, useMemo, useRef, useState, type ComponentRef } from "react";
+import { AccessibilityInfo, AppState, RefreshControl, ScrollView, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { startBackgroundSync } from "./background";
+import { Calendar } from "./Calendar";
 import { Camera } from "./Camera";
 import { Card, ClosedRow, type Actions } from "./Card";
 import { connect, dismissProblems, sendPhoto, sync, useData } from "./data";
 import { Editor } from "./Editor";
 import { photoProof, time, type Task } from "./model";
+import { Now } from "./Now";
 import { Progress } from "./Progress";
 import { Settings } from "./Settings";
 import { Button, Field, Root, s, T, useTheme } from "./ui";
@@ -54,16 +56,29 @@ function Connect({ onDone }: { onDone: () => void }) {
 
 const beingChecked = (t: Task) => (photoProof(t) && [t.before, t.after].some((p) => p && !p.check && !p.uri)) || t.steps.some((x) => x.photo && !x.photo.check && !x.photo.uri);
 
+type ViewRef = ComponentRef<typeof View>;
 function Home({ onServer }: { onServer: () => void }) {
   const c = useTheme();
   const { view, state, waiting, offline, problems, error } = useData();
-  const [page, setPage] = useState<"settings" | "progress" | "add" | null>(null);
+  const [page, setPage] = useState<"settings" | "progress" | "add" | "now" | "calendar" | null>(null);
   const [editing, setEditing] = useState<Task | null>(null);
   const [copying, setCopying] = useState<Task | null>(null);
   const [shot, setShot] = useState<{ task: Task; slot: string; title: string } | null>(null);
   const [refreshing, setRefreshing] = useState(false);
   const [photoError, setPhotoError] = useState("");
   const [, tick] = useState(0);
+  const list = useRef<ComponentRef<typeof ScrollView>>(null), content = useRef<ViewRef>(null), cards = useRef(new Map<string, ViewRef>());
+  const [shown, setShown] = useState("");
+  /** Go to a task's card. */
+  const show = (id: string) => {
+    setPage(null);
+    setShown(id);
+    const card = cards.current.get(id);
+    if (!card || !content.current) return;
+    card.measureLayout(content.current, (_x, y) => list.current?.scrollTo({ y: y - 12, animated: true }));
+    // Once the page over the list has gone
+    setTimeout(() => AccessibilityInfo.sendAccessibilityEvent(card, "focus"), 600);
+  };
 
   const checking = [...state!.open, ...state!.given].some(beingChecked);
   const pause = offline ? 20_000 : checking ? (state!.problem ? 30_000 : 3_000) : 60_000;
@@ -98,7 +113,7 @@ function Home({ onServer }: { onServer: () => void }) {
         <T kind="title" style={{ flex: 1 }}>GetItDone</T>
         <Button kind="primary" label="Add task" onPress={() => setPage("add")} />
       </View>
-      <ScrollView contentContainerStyle={{ padding: 16, paddingBottom: 40 }} refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => { setRefreshing(true); void sync().finally(() => setRefreshing(false)); }} />}>
+      <ScrollView ref={list} innerViewRef={content} contentContainerStyle={{ padding: 16, paddingBottom: 40 }} refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => { setRefreshing(true); void sync().finally(() => setRefreshing(false)); }} />}>
         {offline && (
           <View style={[s.banner, { backgroundColor: c.wait }]}>
             <T>{waiting ? `You're offline. ${waiting} ${waiting === 1 ? "change is" : "changes are"} saved on this phone and will be sent when you're back.` : "You're offline. You can carry on, and it will catch up when you're back."}</T>
@@ -112,11 +127,21 @@ function Home({ onServer }: { onServer: () => void }) {
             <View style={{ alignItems: "flex-start" }}><Button label="OK" onPress={dismissProblems} /></View>
           </View>
         )}
+        {open.length > 0 && (
+          <View style={s.row}>
+            <View style={{ flexGrow: 1 }}><Button label="What should I do now?" onPress={() => setPage("now")} /></View>
+            <Button label="Calendar" onPress={() => setPage("calendar")} />
+          </View>
+        )}
         {!open.length && <T kind="soft" style={{ textAlign: "center", paddingVertical: 40, fontSize: 16 }}>Nothing to do. Add a task to get started.</T>}
         {groups.map(([name, tasks]) => tasks.length > 0 && (
           <View key={name}>
             <T kind="heading">{name}</T>
-            {tasks.map((t) => <Card key={t.id} task={t} actions={actions} />)}
+            {tasks.map((t) => (
+              <View key={t.id} collapsable={false} ref={(v) => { if (v) cards.current.set(t.id, v); else cards.current.delete(t.id); }} style={shown === t.id && { borderLeftWidth: 4, borderColor: c.accent, paddingLeft: 8 }}>
+                <Card task={t} actions={actions} />
+              </View>
+            ))}
           </View>
         ))}
         {closed.length > 0 && <T kind="heading">Finished</T>}
@@ -128,6 +153,8 @@ function Home({ onServer }: { onServer: () => void }) {
       </ScrollView>
       {page === "settings" && <Settings onClose={() => setPage(null)} onServer={onServer} />}
       {page === "progress" && <Progress onClose={() => setPage(null)} />}
+      {page === "now" && <Now onClose={() => setPage(null)} onShow={show} />}
+      {page === "calendar" && <Calendar onClose={() => setPage(null)} onShow={show} />}
       {(page === "add" || editing || copying) && <Editor task={editing} copy={copying} onClose={() => { setPage(null); setEditing(null); setCopying(null); }} />}
       {shot && (
         <Camera

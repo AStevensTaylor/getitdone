@@ -14,6 +14,7 @@ A to-do list that checks your work. One small server holds your tasks and photos
 - **Steps**: "Break it down" splits a task into a checklist. With a before photo, or a finished photo that failed, the steps are about what's in the picture. Any step can ask for its own photo, which has to pass before the task can be finished.
 - **Locked tasks**: a locked task can't be changed, skipped or deleted, only done. Unlocking takes 24 hours.
 - **Several people**: everyone has their own list, and can give tasks to others.
+- **What should I do now?** Say how long you've got and how you feel, and it picks one task and a first step.
 - **Works offline**: carry on without a connection, photos included. Changes go out when you're back.
 - **Reminders**: a notification when something is due, when you're given a task, or when a slow photo check finishes.
 
@@ -130,6 +131,14 @@ Each task has a size, from tiny (10 points) to huge (80). The model suggests one
 
 A streak counts the days in a row on which you did something. A day with nothing due doesn't break it; a day you let something slip does. Repeating tasks show how many times in a row you've done them. Points stay when you delete a task, without a record of what it was.
 
+## What to do now, and the calendar
+
+"What should I do now?" picks one task that can be started now, going by when it's due, how big it is, the time and energy you have, and how often you've put it off. You can also say it in your own words, such as "20 minutes and I'm tired, not at home". The model chooses, from your own list only. If it doesn't answer within 20 seconds, or there's no connection, simple rules choose instead, and they don't read what you wrote. "Something else" doesn't offer that task again until you've left the question alone for two hours or restarted the app.
+
+The calendar shows four weeks, a week at a time, with the coming runs of repeating tasks.
+
+The Android app can show the phone's own calendar there too. It asks when you turn that on, and only reads. New tasks are then planned around it: when you give a day but no time, the due time is moved out of anything you're busy with. A time you give always stands. For this, the app sends the server when you're busy in the next 14 days, only as starts and ends and only while planning, and the server doesn't keep them. All-day events and those marked as free don't count. Android doesn't say which invitations you've declined, so those do.
+
 ## Checking in at a place
 
 Save places under Settings by moving a map under the pin, searching for an address, or using where you are. You need to be within 150 metres, plus up to 100 more when your device isn't sure where it is. The server keeps the places you save, and for each check-in only how far off you were. People you give a task to see the place's name, not where it is. A device can be made to lie about its location, so this keeps you honest rather than proving anything to others.
@@ -168,4 +177,4 @@ npm test
 npm run check   # types
 ```
 
-`server/schedule.ts` works out due dates, `store.ts` keeps the data, `checker.ts` runs the photo queue, `vision.ts` talks to the model, `identity.ts` tells who is asking, `notify.ts` sends reminders and `app.ts` is the API. The client is plain JavaScript in `public/`, with no build step. The Android app in `mobile/` is React Native with Expo, and its Kotlin module `device-key` signs the photos. In the web app, `outbox.js` holds changes until the server has them, and `sw.js` makes it work offline.
+`server/schedule.ts` works out due dates, `store.ts` keeps the data, `checker.ts` runs the photo queue, `vision.ts` talks to the model, `now.ts` picks what to do now, `busy.ts` plans around a calendar, `identity.ts` tells who is asking, `notify.ts` sends reminders and `app.ts` is the API. The client is plain JavaScript in `public/`, with no build step. The Android app in `mobile/` is React Native with Expo, and its Kotlin module `device-key` signs the photos. In the web app, `outbox.js` holds changes until the server has them, and `sw.js` makes it work offline.

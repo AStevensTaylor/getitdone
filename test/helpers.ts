@@ -2,6 +2,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { TestContext } from "node:test";
+import type { Busy } from "../server/busy.ts";
 import { Checker } from "../server/checker.ts";
 import { Notifier, type Message, type Push } from "../server/notify.ts";
 import { Store, type Subscription, type TaskInput } from "../server/store.ts";
@@ -41,6 +42,7 @@ export function clockStore(t: TestContext, start: string) {
 /** Stands in for the model: tests decide each answer. */
 export class FakeVision implements Vision {
   calls: Array<{ kind: string; job: Job; hasBefore: boolean }> = [];
+  busy: Busy = [];
   answer: () => Verdict | Promise<Verdict> = () => ({ pass: true, reason: "Looks right.", missing: [] });
 
   async checkBefore(job: Job, _before: Image) {
@@ -59,9 +61,15 @@ export class FakeVision implements Vision {
     this.calls.push({ kind: `step: ${step}`, job, hasBefore: before !== null });
     return this.answer();
   }
-  async plan(description: string, _timeZone: string, _taste: unknown, _places: unknown = [], photo: Image | null = null) {
+  async plan(description: string, _timeZone: string, _taste: unknown, _places: unknown = [], photo: Image | null = null, busy: Busy = []) {
+    this.busy = busy;
     this.calls.push({ kind: `plan ${description}`, job: { title: "", notes: "", standard: "" }, hasBefore: photo !== null });
     return { title: description, notes: "", due: null, repeat: null, proof: "photo" as const, standard: "It's done", steps: [{ title: "Start", needsPhoto: true }], placeId: null, size: "medium" as const };
+  }
+  /** Which task it picks, by its number in the question. */
+  now: () => string | Promise<string> = () => "1";
+  async chooseNow() {
+    return { ref: await this.now(), why: "It suits you.", first: "Stand up" };
   }
   async suggest() {
     return { proof: "before_after" as const, standard: "The sink is empty" };

@@ -30,6 +30,8 @@ export interface Task extends Extras {
   status: "open" | "done" | "missed" | "skipped"; opensAt: string | null; closedAt: string | null;
   locked: boolean; unlockAt: string | null; maxSnooze: number | null; strictness: string; cameraOnly: boolean;
   steps: Step[]; before: Photo | null; after: Photo | null; points: number; run: number; snoozed: number;
+  /** When the next runs of a repeating task are due, over four weeks. */
+  upcoming?: string[];
 }
 export interface Settings {
   lockNew: boolean; maxSnooze: number | null; strictness: string; cameraOnly: boolean; detail: string; photos: string; remindBefore: number;
@@ -91,7 +93,7 @@ function apply(view: State, op: Op): void {
   if (op.method === "PUT") {
     const { steps, timeZone: _, placeId, ...fields } = op.body as TaskBody;
     leave();
-    Object.assign(task, fields, { place: placeOf(placeId, task), steps: steps.map((s) => ({ done: false, photo: null, ...task.steps.find((was) => was.id === s.id), ...s })) });
+    Object.assign(task, fields, { upcoming: [], place: placeOf(placeId, task), steps: steps.map((s) => ({ done: false, photo: null, ...task.steps.find((was) => was.id === s.id), ...s })) });
     put(task);
     return;
   }

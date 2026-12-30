@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Linking, View } from "react-native";
 import { api, setState, useData, verification } from "./data";
 import type { Settings as Values, State } from "./model";
+import { setPhoneCalendar, usePhoneCalendar } from "./phone-calendar";
 import { AddPlace } from "./Places";
 import { Button, Choice, Page, s, T, Tick } from "./ui";
 
@@ -29,6 +30,7 @@ export function Settings({ onClose, onServer }: { onClose: () => void; onServer:
     if (!there) throw new Error("Your server doesn't have the Android app to download.");
     await Linking.openURL(`${server}/getitdone.apk`);
   };
+  const phoneCalendar = usePhoneCalendar();
   const { ok, why } = verification();
   if (adding) return <AddPlace onClose={() => setAdding(false)} />;
   return (
@@ -52,6 +54,8 @@ export function Settings({ onClose, onServer }: { onClose: () => void; onServer:
       ))}
       <View style={{ alignItems: "flex-start" }}><Button label="Add a place" onPress={() => setAdding(true)} /></View>
       <T kind="heading">This phone</T>
+      <Tick label="Use this phone's calendar" checked={phoneCalendar} disabled={busy} onChange={(on) => void work(() => setPhoneCalendar(on))} />
+      <T kind="soft" style={{ marginBottom: 10 }}>Shows your events on the Calendar page, and plans new tasks around them. Your server only learns when you're busy, never what with.</T>
       <T kind="soft">{ok ? "Verified: photos are signed in this phone's secure hardware." : `Not verified${why ? `: ${why}` : " yet."}`}</T>
       <T kind="soft">{`Server: ${server}`}</T>
       <View style={{ alignItems: "flex-start", marginTop: 8 }}><Button label="Change server" onPress={onServer} /></View>

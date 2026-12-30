@@ -5,6 +5,7 @@ import { createReadStream, readFileSync, statSync } from "node:fs";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { join } from "node:path";
 import { z } from "zod";
+import { Busy } from "./busy.ts";
 import type { Checker } from "./checker.ts";
 import { ExtraInput } from "./extras.ts";
 import { identify, type AuthMode } from "./identity.ts";
@@ -13,6 +14,7 @@ import { isSigned, SOURCES, type Signature, type Source } from "./signature.ts";
 import { NotAttested, verifyDevice } from "./attestation.ts";
 import { MapUnavailable, type Maps } from "./map.ts";
 import { CheckInBody, metresBetween, notThere, PlaceBody, type Place } from "./place.ts";
+import { NowBody, whatNow } from "./now.ts";
 import { isTimeZone, REPEATS } from "./schedule.ts";
 import { SIZES } from "./stats.ts";
 import { Settings } from "./settings.ts";
@@ -63,6 +65,8 @@ const PlanBody = z
     timeZone: z.string().refine(isTimeZone, "Unknown time zone"),
     /** How it looks now, in base64. Only used for planning: the device sends it again as the task's before photo. */
     photo: z.base64().nullable().default(null),
+    /** When they're busy, from their phone's calendar. */
+    busy: Busy,
   })
   .refine((p) => p.description || p.photo, "What needs doing?");
 const SnoozeBody = z.object({ until: z.iso.datetime({ offset: true }).transform((d) => new Date(d).toISOString()) });
@@ -79,6 +83,9 @@ const FILES: Record<string, [path: string, type: string]> = {
   "/app.js": ["public/app.js", "text/javascript; charset=utf-8"],
   "/style.css": ["public/style.css", "text/css; charset=utf-8"],
   "/manifest.webmanifest": ["public/manifest.webmanifest", "application/manifest+json"],
+  "/choose.js": ["public/choose.js", "text/javascript; charset=utf-8"],
+  "/now.js": ["public/now.js", "text/javascript; charset=utf-8"],
+  "/calendar.js": ["public/calendar.js", "text/javascript; charset=utf-8"],
   "/outbox.js": ["public/outbox.js", "text/javascript; charset=utf-8"],
   "/sw.js": ["public/sw.js", "text/javascript; charset=utf-8"],
   "/map.html": ["public/map.html", "text/html; charset=utf-8"],
@@ -167,7 +174,7 @@ export function createApp({ store, checker, vision, notifier, push, maps, auth, 
   const list = (me: User) => {
     const people = store.users().map(({ id, name }) => ({ id, name }));
     // Whoever gets a task learns the name of the place, but not where someone else's home is
-    const withLimit = (t: TaskView) => ({ ...t, latestDue: store.latestDue(t), points: t.status === "done" ? store.pointsOf(t.id) : 0, run: t.seriesId ? store.runOf(t.seriesId) : 0, place: t.place && (t.creatorId === me.id ? t.place : { id: t.place.id, name: t.place.name }) });
+    const withLimit = (t: TaskView) => ({ ...t, latestDue: store.latestDue(t), upcoming: store.upcoming(t), points: t.status === "done" ? store.pointsOf(t.id) : 0, run: t.seriesId ? store.runOf(t.seriesId) : 0, place: t.place && (t.creatorId === me.id ? t.place : { id: t.place.id, name: t.place.name }) });
     return { me: me.id, people, settings: store.settings(me.id), places: store.places(me.id), open: store.open(me.id).map(withLimit), given: store.given(me.id).map(withLimit), closed: store.closed(me.id, 50).map(withLimit), problem: checker.problem };
   };
 
@@ -501,12 +508,14 @@ export function createApp({ store, checker, vision, notifier, push, maps, auth, 
       case "POST suggest":
         return json(res, 200, await vision.suggest(await readJson(req, SuggestBody)));
       case "POST plan": {
-        const { description, timeZone, photo } = await readJson(req, PlanBody, (MAX_PHOTO * 4) / 3 + 64 * 1024);
+        const { description, timeZone, photo, busy } = await readJson(req, PlanBody, (MAX_PHOTO * 4) / 3 + 64 * 1024);
         const bytes = photo === null ? null : Buffer.from(photo, "base64");
         const mediaType = bytes && sniff(bytes);
         if (bytes && !mediaType) throw new HttpError(415, "That isn't a JPEG, PNG or WebP photo.");
-        return json(res, 200, await vision.plan(description || "Do what the photo shows needs doing", timeZone, store.settings(me.id), store.places(me.id), bytes && mediaType ? { bytes, mediaType } : null));
+        return json(res, 200, await vision.plan(description || "Do what the photo shows needs doing", timeZone, store.settings(me.id), store.places(me.id), bytes && mediaType ? { bytes, mediaType } : null, busy));
       }
+      case "POST now":
+        return json(res, 200, await whatNow(vision, store.open(me.id), await readJson(req, NowBody)));
       case "POST challenge": {
         const value = randomBytes(32);
         challenges.set(me.id, { value, until: Date.now() + 5 * 60_000 });

@@ -13,8 +13,8 @@
       "versionCode": 1,
       "allowBackup": false,
       "adaptiveIcon": { "foregroundImage": "../assets/icon-512.png", "backgroundColor": "#a84f05" },
-      "permissions": ["android.permission.USE_EXACT_ALARM", "android.permission.POST_NOTIFICATIONS"],
-      "blockedPermissions": ["android.permission.RECORD_AUDIO", "android.permission.READ_EXTERNAL_STORAGE", "android.permission.WRITE_EXTERNAL_STORAGE", "android.permission.SYSTEM_ALERT_WINDOW"]
+      "permissions": ["android.permission.READ_CALENDAR", "android.permission.USE_EXACT_ALARM", "android.permission.POST_NOTIFICATIONS"],
+      "blockedPermissions": ["android.permission.WRITE_CALENDAR", "android.permission.RECORD_AUDIO", "android.permission.READ_EXTERNAL_STORAGE", "android.permission.WRITE_EXTERNAL_STORAGE", "android.permission.SYSTEM_ALERT_WINDOW"]
     },
     "plugins": [
       ["expo-camera", { "cameraPermission": "Take photos that prove a task is done.", "recordAudioAndroid": false }],

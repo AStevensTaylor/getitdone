@@ -2,6 +2,9 @@
 // The page. What it shows is the last list the server sent, with the changes that haven't reached the server yet applied
 // on top. Every change goes through the queue in outbox.js, online or not.
 
+import { setUpCalendar } from "/calendar.js";
+import { setUpNow } from "/now.js";
+
 const $ = (/** @type {string} */ s, root = document) => /** @type {any} */ (root.querySelector(s));
 
 /** Build an element. Text always goes in as text, never as HTML. */
@@ -34,7 +37,7 @@ async function api(method, path, body) {
       headers: { ...(method === "GET" ? {} : { "x-getitdone": "1" }), ...(body ? { "content-type": "application/json" } : {}) },
       body: body && JSON.stringify(body),
       // Only the model is slow
-      signal: AbortSignal.timeout(method === "POST" && (path === "plan" || path === "suggest" || path.endsWith("breakdown")) ? 180_000 : Outbox.ANSWER_MS),
+      signal: AbortSignal.timeout(method === "POST" && (path === "plan" || path === "suggest" || path.endsWith("breakdown")) ? 180_000 : path === "now" ? 25_000 : Outbox.ANSWER_MS),
     });
   } catch {
     throw Object.assign(new Error("This needs a connection to the server."), { offline: true });
@@ -150,7 +153,7 @@ function apply(view, op) {
   if (!id) {
     const { steps, timeZone: _, ...fields } = op.body;
     return place({
-      ...NO_EXTRAS, ...fields, ...rules(view.settings), firstDue: fields.due, latestDue: null, checkIn: null, points: 0, run: 0, snoozed: 0, place: placeOf(view, null, fields.placeId), ownerId: fields.ownerId ?? view.me, creatorId: view.me, status: "open", opensAt: null, closedAt: null, unlockAt: null, before: null, after: null,
+      ...NO_EXTRAS, ...fields, ...rules(view.settings), upcoming: [], firstDue: fields.due, latestDue: null, checkIn: null, points: 0, run: 0, snoozed: 0, place: placeOf(view, null, fields.placeId), ownerId: fields.ownerId ?? view.me, creatorId: view.me, status: "open", opensAt: null, closedAt: null, unlockAt: null, before: null, after: null,
       steps: steps.map((s) => ({ ...s, done: false, photo: null })),
     });
   }
@@ -166,7 +169,7 @@ function apply(view, op) {
   if (op.method === "PUT") {
     const { steps, timeZone: _, ...fields } = op.body;
     leave();
-    Object.assign(task, fields, { place: placeOf(view, task, fields.placeId), steps: steps.map((s) => task.steps.find((was) => was.id === s.id && Object.assign(was, s)) ?? { ...s, done: false, photo: null }) });
+    Object.assign(task, fields, { upcoming: [], place: placeOf(view, task, fields.placeId), steps: steps.map((s) => task.steps.find((was) => was.id === s.id && Object.assign(was, s)) ?? { ...s, done: false, photo: null }) });
     return place(task);
   }
   const step = action === "steps" && task.steps.find((s) => s.id === sub);
@@ -234,6 +237,7 @@ function render() {
     ].filter((n) => n !== null),
   );
   $("#new").hidden = !state.me;
+  $("#top").hidden = !view.open.length;
   $("#footer").hidden = !state.me;
   $("#me").textContent = state.people.length > 1 ? `Signed in as ${state.people.find((p) => p.id === state.me)?.name}` : "";
   const count = `${unsent.length} ${unsent.length === 1 ? "change is" : "changes are"}`;
@@ -407,7 +411,7 @@ function card(task) {
   more.push(button("Duplicate", () => duplicate(task), "quiet"));
   if (!fixed) more.push(button("Delete", () => remove(task), "quiet"));
 
-  return el("article", { className: "task" },
+  return el("article", { id: `task-${task.id}`, tabIndex: -1, className: "task" },
     el("h3", { textContent: task.title }),
     meta(task),
     task.notes && el("p", { textContent: task.notes }),
@@ -967,6 +971,17 @@ function showStats(s) {
   $("#stats").showModal();
   show(s.days.at(-1), bars.at(-1));
 }
+
+// ---- What now, and the calendar ----
+
+/** Go to a task's card. */
+function show(id) {
+  const card = document.getElementById(`task-${id}`);
+  card?.scrollIntoView();
+  card?.focus({ preventScroll: true });
+}
+setUpNow({ $, api, lists: () => ({ here: current().open, server: state.open }), isOffline: () => offline, show });
+setUpCalendar({ $, el, tasks: () => current().open, when, show });
 
 // ---- Places ----
 

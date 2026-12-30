@@ -27,6 +27,17 @@ export function nextDue(start: string, timeZone: string, repeat: Repeat, after: 
   }
 }
 
+/** Every occurrence later than `after`, up to `until`. */
+export function dueBetween(start: string, timeZone: string, repeat: Repeat, after: number, until: number): string[] {
+  const first = Temporal.Instant.from(start).toZonedDateTimeISO(timeZone);
+  const found: string[] = [];
+  for (let n = 1; ; n++) {
+    const at = first.add(STEP[repeat](n));
+    if (at.epochMilliseconds > until) return found;
+    if (at.epochMilliseconds > after && !(repeat === "weekdays" && at.dayOfWeek > 5)) found.push(new Date(at.epochMilliseconds).toISOString());
+  }
+}
+
 /**
  * When a task is first due, from a day (YYYY-MM-DD) and time (HH:MM) that may each be missing or nonsense. A day without
  * a time means 18:00, or the end of the day when that has gone. A repeating task always gets one, as it needs it.

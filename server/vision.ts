@@ -2,6 +2,8 @@
 // Ollama, llama.cpp and vLLM all serve. The rest of the server only relies on the Vision interface, so tests use a stand-in.
 
 import { z } from "zod";
+import { aroundBusy, namesTime, type Busy } from "./busy.ts";
+import { NOW_MS, NOW_SYSTEM, NowChoice, type NowPick, type NowQuestion } from "./now.ts";
 import { firstDue, REPEATS, type Repeat } from "./schedule.ts";
 import { SIZES, type Size } from "./stats.ts";
 import type { Place } from "./place.ts";
@@ -37,6 +39,8 @@ export interface Plan {
   steps: StepInput[];
   /** The saved place that proves it, for proof "place". */
   placeId: string | null;
+  /** When it would have been due, if it was moved because they're busy then. */
+  movedFrom?: string;
 }
 export interface Vision {
   checkBefore(job: Job, before: Image): Promise<Verdict>;
@@ -45,9 +49,11 @@ export interface Vision {
   checkStep(job: Job, step: string, photo: Image, before: Image | null): Promise<Verdict>;
   suggest(job: Pick<Job, "title" | "notes">): Promise<{ proof: Proof; standard: string }>;
   /** Turn a description in everyday language into a task: when it's due, how to prove it, and its steps. */
-  plan(description: string, timeZone: string, taste: Taste, places?: Place[], photo?: Image | null, now?: number): Promise<Plan>;
+  plan(description: string, timeZone: string, taste: Taste, places?: Place[], photo?: Image | null, busy?: Busy, now?: number): Promise<Plan>;
   /** Split the work still to do into steps, going by a photo of how it looks now if there is one. */
   breakDown(job: Job & { proof?: Proof }, now: Image | null, done: string[], taste: Taste): Promise<StepInput[]>;
+  /** Pick the one task to do now, from those in the question. Asks once, as someone is waiting. */
+  chooseNow(question: NowQuestion): Promise<NowPick>;
 }
 
 /** The model can't be reached or isn't ready. Says nothing about the photo: try again later. */
@@ -110,6 +116,7 @@ const Planned = z.object({
   standard: z.string().describe("What the finished photo must show, in one sentence. Empty if proof is none"),
   size: z.enum(SIZES).describe("How much work it honestly is for most people. tiny: under 5 minutes. small: up to 20 minutes. medium: up to an hour. large: a few hours. huge: a day or more"),
   steps: z.array(z.object({ title: z.string().describe("A short instruction"), needs_photo: z.boolean() })).describe("The steps in the order to do them. Empty for a job that is a single action"),
+  time_given: z.boolean().describe("true if their words say a time or a part of the day, such as 7am, lunchtime or tonight"),
 });
 
 const PROOF_RULES = `"before_after" when it visibly changes a place or thing (cleaning, tidying, repairs). "photo" when one photo of the result, a receipt or a confirmation screen shows it. "none" when no photo could. The standard is the state the photo must show, such as "The sink is empty and the counter is clear and wiped". Match what the person asked for, without adding extra work.`;
@@ -227,9 +234,9 @@ export class LocalVision implements Vision {
   }
 
   /** Ask for an answer of a set shape. A small model sometimes misses it even with the schema enforced, so ask again. */
-  async #ask<T extends z.ZodType>(schema: T, content: Part[], { system = SYSTEM, timeoutMs = this.#o.timeoutMs ?? 300_000 } = {}): Promise<z.infer<T>> {
+  async #ask<T extends z.ZodType>(schema: T, content: Part[], { system = SYSTEM, timeoutMs = this.#o.timeoutMs ?? 300_000, tries = 3 } = {}): Promise<z.infer<T>> {
     const jsonSchema = z.toJSONSchema(schema);
-    for (let attempt = 1; attempt <= 3; attempt++) {
+    for (let attempt = 1; attempt <= tries; attempt++) {
       const reply = await this.#request(
         {
           model: this.#o.model,
@@ -252,7 +259,7 @@ export class LocalVision implements Vision {
       try {
         return schema.parse(JSON.parse(body.slice(body.indexOf("{"), body.lastIndexOf("}") + 1)));
       } catch {
-        console.error(`Vision model gave no usable answer (attempt ${attempt} of 3)`);
+        console.error(`Vision model gave no usable answer (attempt ${attempt} of ${tries})`);
       }
     }
     throw new NoAnswer("The vision model gave no usable answer.");
@@ -297,7 +304,7 @@ export class LocalVision implements Vision {
     );
   }
 
-  async plan(description: string, timeZone: string, taste: Taste, places: Place[] = [], photo: Image | null = null, now = Date.now()): Promise<Plan> {
+  async plan(description: string, timeZone: string, taste: Taste, places: Place[] = [], photo: Image | null = null, busy: Busy = [], now = Date.now()): Promise<Plan> {
     const today = Temporal.Instant.fromEpochMilliseconds(now).toZonedDateTimeISO(timeZone);
     // Counting weekdays is where small models slip, so they get to look them up
     const calendar = Array.from({ length: 15 }, (_, n) => {
@@ -313,10 +320,14 @@ export class LocalVision implements Vision {
     if (!title) throw new NoAnswer("The model couldn't work that out. Try putting it another way.");
     const place = places.find((p) => p.name.toLowerCase() === r.place.trim().toLowerCase());
     const repeat = r.repeat === "no" ? null : r.repeat;
+    const planned = firstDue(r.due_date, r.due_time, timeZone, repeat, now);
+    // A time they gave always stands
+    const due = planned && !(r.time_given && r.due_time) && !namesTime(description) ? aroundBusy(planned, busy, timeZone, repeat, now) : planned;
     return {
       title,
       notes: r.notes.trim().slice(0, 1000),
-      due: firstDue(r.due_date, r.due_time, timeZone, repeat, now),
+      due,
+      ...(planned && due !== planned ? { movedFrom: planned } : {}),
       repeat,
       // They've taken the before photo already
       proof: place ? "place" : photo && r.proof === "photo" ? "before_after" : r.proof,
@@ -340,5 +351,10 @@ export class LocalVision implements Vision {
     const steps = asSteps(r.steps);
     if (!steps.length) throw new NoAnswer("The model couldn't break this down. Try again.");
     return steps;
+  }
+
+  async chooseNow({ refs, text: question }: NowQuestion): Promise<NowPick> {
+    const r = await this.#ask(NowChoice(refs), [text(question)], { system: NOW_SYSTEM, timeoutMs: NOW_MS, tries: 1 });
+    return { ref: r.task, why: r.why, first: r.first_step };
   }
 }
