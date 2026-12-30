@@ -183,3 +183,23 @@ jobs:
       - if: always()
         uses: actions/upload-artifact@v7.0.2
         with: { name: "looks-mac", path: desktop/dist/smoke, if-no-files-found: ignore }
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [terminal, linux, windows, mac]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/download-artifact@v8.0.2
+        with: { path: files, pattern: "{terminal-*,linux,windows,mac}", merge-multiple: true }
+      - name: Publish
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          version=$(node -p "require('./desktop/package.json').version")
+          # The apps compare the two
+          [ "$GITHUB_REF_NAME" = "v$version" ] || { echo "The tag is $GITHUB_REF_NAME, but desktop/package.json says $version"; exit 1; }
+          ls -l files
+          for name in GetItDone-linux-x64.flatpak GetItDone-windows-x64.exe GetItDone-mac.zip getitdone.mjs; do test -s "files/$name"; done
+          gh release create "$GITHUB_REF_NAME" files/* --verify-tag --title "GetItDone $version" --notes-file desktop/RELEASE.md

@@ -224,11 +224,13 @@ _Use_decl_annotations_ int CALLBACK WinMain(HINSTANCE, HINSTANCE, PSTR commandLi
   makeTray();
   appWindow.Title(L"GetItDone");
   SendMessageW(app::window(), WM_SETICON, ICON_BIG, reinterpret_cast<LPARAM>(LoadIconW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(1))));
-  // No taller than fits
+  // In the middle, and no larger than fits
   const double scale = GetDpiForWindow(app::window()) / 96.0;
   RECT work{};
   SystemParametersInfoW(SPI_GETWORKAREA, 0, &work, 0);
-  appWindow.Resize({std::min(static_cast<int>(720 * scale), static_cast<int>(work.right - work.left)), std::min(static_cast<int>(860 * scale), static_cast<int>(work.bottom - work.top))});
+  const int width = std::min(static_cast<int>(720 * scale), static_cast<int>(work.right - work.left));
+  const int height = std::min(static_cast<int>(860 * scale), static_cast<int>(work.bottom - work.top));
+  appWindow.MoveAndResize({static_cast<int>(work.left + (work.right - work.left - width) / 2), static_cast<int>(work.top + (work.bottom - work.top - height) / 2), width, height});
   appWindow.Closing([](auto const &, winrt::Microsoft::UI::Windowing::AppWindowClosingEventArgs const &args) {
     args.Cancel(true);
     app::hide();

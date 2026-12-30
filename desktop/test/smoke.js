@@ -63,7 +63,7 @@ try {
     running.push(spawn(program, rest, { stdio: "inherit", detached: process.platform === "linux" }));
     await sleep(20_000);
     look("1-list");
-    press("Take photo", [96, 288]);
+    press("Add photo", [96, 288]);
     await sleep(3000);
     look("2-proof");
     press("Capture the screen", [360, 211]);

@@ -36,6 +36,10 @@ Whoever has the token and can reach the server is that user. Keep it in an envir
 
 That alone doesn't fence it in. A program that can reach the server from your own device, or from the server itself, can leave the token out or set the sign-in headers, and be you. To limit an agent to its own user, run it on a device that isn't signed in to Tailscale as a person, such as one with a tag, and not on the server.
 
+## The terminal app
+
+For an agent that can run commands, [the terminal app](../README.md#in-the-terminal) may be all it needs. It uses the same two variables, `GETITDONE_URL` and `GETITDONE_TOKEN`, and `getitdone list --json` gives what `GET tasks` does.
+
 ## Making requests
 
 ```sh

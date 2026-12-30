@@ -11,6 +11,9 @@ import { Button, Page, s, T, Tick, useTheme } from "./ui";
 import { when } from "./when";
 import { computer, device } from "./platform";
 
+/** A computer's screen or file, or a phone's camera. */
+const take = computer ? "Add" : "Take";
+
 export const REPEATS = { daily: "every day", weekdays: "every weekday", weekly: "every week", fortnightly: "every two weeks", monthly: "every month" };
 const SOURCES = { camera: "taken in the app", screenshot: "screenshot", existing: "existing photo" };
 const sourceOf = (p: Photo) => (p.source ? SOURCES[p.source] : "unknown source") + (p.verified ? ", verified phone" : "");
@@ -136,13 +139,13 @@ export function Card({ task, actions }: { task: Task; actions: Actions }) {
     if (busy) return <T kind="soft" accessibilityLiveRegion="polite">{busy}</T>;
     if (early(task)) return <T kind="soft">{`Opens ${when(task.opensAt!)}`}</T>;
     if (task.proof === "timer") return <TimerButtons task={task} blocked={task.steps.some((x) => x.needsPhoto && !x.done)} during={during} />;
-    if (needsBefore) return <Button kind="primary" label={task.before ? "Retake before photo" : "Take before photo"} onPress={() => actions.take(task, "photos/before", "Before photo")} />;
+    if (needsBefore) return <Button kind="primary" label={task.before ? "Retake before photo" : `${take} before photo`} onPress={() => actions.take(task, "photos/before", "Before photo")} />;
     if (needsStepPhoto || (!photoProof(task) && task.steps.some((x) => x.needsPhoto && !x.done))) return <T kind="soft">Steps still need a photo</T>;
     if (task.proof === "none") return <Button kind="primary" label="Done" onPress={() => post("done")} />;
     if (computer && ["tag", "health", "place"].includes(task.proof)) return <T kind="soft">Finish this one on your phone</T>;
     if (task.proof === "tag" || task.proof === "health") return <ProofButton task={task} during={during} />;
     if (task.proof === "place") return <Button kind="primary" label="I'm here" onPress={() => void during("Finding where you are…", async () => post("checkin", await position()))} />;
-    if (!task.after) return <Button kind="primary" label={task.proof === "photo" ? "Take photo" : "Take after photo"} onPress={() => actions.take(task, "photos/after", "Finished photo")} />;
+    if (!task.after) return <Button kind="primary" label={task.proof === "photo" ? `${take} photo` : `${take} after photo`} onPress={() => actions.take(task, "photos/after", "Finished photo")} />;
     if (task.after.check?.verdict === "pass") return <T kind="soft">Waiting for the step photos</T>;
     if (!task.after.check) return null;
     return (

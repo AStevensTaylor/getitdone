@@ -10,7 +10,11 @@
     inherit (nixpkgs) lib;
     eachSystem = f: lib.genAttrs ["x86_64-linux" "aarch64-linux"] (system: f nixpkgs.legacyPackages.${system});
   in {
-    packages = eachSystem (pkgs: {default = pkgs.callPackage ./nix/package.nix {};});
+    packages = eachSystem (pkgs: {
+      default = pkgs.callPackage ./nix/package.nix {};
+      desktop = pkgs.callPackage ./nix/desktop.nix {};
+      cli = pkgs.callPackage ./nix/cli.nix {};
+    });
     nixosModules.default = ./nix/module.nix;
     devShells = eachSystem (pkgs: {default = pkgs.mkShellNoCC {packages = [pkgs.nodejs_26];};});
     checks = eachSystem (pkgs: {

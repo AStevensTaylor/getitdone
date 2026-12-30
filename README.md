@@ -22,6 +22,7 @@ A to-do list that checks your work. One small server holds your tasks and photos
 - **Works offline**: carry on without a connection, photos included. Changes go out when you're back.
 - **Rewards**: spend the points you've earned on treats you set yourself, or offer some to others.
 - **Hard to keep putting off**: tasks can keep reminding you until they're done, putting one off again asks what's in the way, and a weekly review shows what's stuck.
+- **Your screen as proof**: apps for Linux, Windows, Mac and the terminal can capture it, for work done on a computer.
 - **Scripts and AI agents** can use it too, as users of their own or as you.
 - **Share to it**: send text from another app, or a picture on Android, and it becomes a task.
 - **Reminders**: a notification when something is due, when you're given a task, or when a slow photo check finishes.
@@ -110,6 +111,40 @@ To update everyone, raise `version` and `versionCode` in `mobile/app.json`, buil
 For verified photos, give the server the SHA-256 fingerprint of your key's certificate, which `keytool -list -v` prints, as `ANDROID_APP_CERT`. Without it, everything else still works.
 
 News from other people, such as being given a task or asked to unlock one, comes when the app next syncs. With the app closed that's every 15 minutes at best, so the web app's reminders are quicker. If you use both on one phone, everything is announced twice.
+
+## The desktop apps
+
+`desktop/` has native apps for Linux (X11 and Wayland), Windows and Mac. They share their screens with the Android app, and add:
+
+- **The screen as proof.** For work you do on the computer, press "Capture the screen", or pick a window or an area. The app hides while the picture is taken. You see it before it's sent, and it's labelled "screenshot". On Wayland, your desktop asks what to share.
+- **Reminders in the background.** Closing the window leaves the app running. "Open when I sign in" in Settings starts it with the computer.
+
+Get them from the [releases page](https://github.com/AStevensTaylor/getitdone/releases/latest), then enter your server's address:
+
+- **Linux**: `flatpak install --user GetItDone-linux-x64.flatpak`. On NixOS, use the flake's `desktop` package instead.
+- **Windows** 10 or 11: run `GetItDone-windows-x64.exe`. Windows says it doesn't know the publisher: choose "More info", then "Run anyway".
+- **Mac**, macOS 14 or later: unzip `GetItDone-mac.zip` and move the app to Applications. The first time, macOS refuses to open it: choose "Open Anyway" under Privacy & Security in System Settings. It also asks you to allow screen recording there, and asks again after each update, because the app isn't signed by a registered developer.
+
+The Windows and Mac apps look for new versions on GitHub and ask before installing one. The Linux app opens the releases page.
+
+What they don't do: there's no camera, and checking in at places, tags and health goals are finished on your phone. A task that only accepts photos taken in the app can't be finished with a screenshot. The Linux app is built on [React Native GTK](https://github.com/react-native-gtk/react-native-gtk), which is still an early version.
+
+The web app can capture the screen too, in a desktop browser.
+
+## In the terminal
+
+The releases page also has `getitdone-cli` for each system, which needs nothing else, and `getitdone.mjs` for any computer with Node 22 or later. The flake has it as `cli`. On Linux and Mac, make a downloaded one executable with `chmod +x`, and name it as you like.
+
+```sh
+getitdone connect https://todo.example.ts.net
+getitdone                                       # what there is to do
+getitdone plan "send the monthly report by Friday 5pm"
+getitdone proof report --screen                 # capture the screen as proof, and wait for the check
+getitdone proof kitchen photo.jpg               # or send a photo
+getitdone --help
+```
+
+Capturing the screen on Linux uses a program you have: `spectacle`, `gnome-screenshot`, `grim`, `maim`, `scrot` or ImageMagick. Files are sent as they are, so a photo from a phone keeps its location. The other apps remove it.
 
 ## Sharing to the app
 
@@ -252,3 +287,5 @@ npm run check   # types
 ```
 
 `server/schedule.ts` works out due dates, `store.ts` keeps the data, `checker.ts` runs the photo queue, `vision.ts` talks to the model, `now.ts` picks what to do now, `busy.ts` plans around a calendar, `identity.ts` tells who is asking, `notify.ts` sends reminders and `app.ts` is the API. The client is plain JavaScript in `public/`, with no build step. The Android app in `mobile/` is React Native with Expo, and its Kotlin modules are `device-key`, which signs the photos, `proofs`, which reads tags and health data, `incoming`, which takes what's shared, and `widget`, which draws the home screen widget. In the web app, `outbox.js` holds changes until the server has them, and `sw.js` makes it work offline.
+
+The desktop apps are React Native too, for GTK, Windows and Mac. `desktop/prepare.js` puts together what one is made of: the screens from `mobile/src`, the desktop's own versions of some in `overlay/`, and `shims/` for Expo's packages. Each system's native code does the same few things, listed in `NativeHost.ts`. `desktop/cli/getitdone.js` is the terminal app. GitHub Actions builds them all, and has each one send its screen as proof. To release, raise `version` in `desktop/package.json` and push a tag with the same number, such as `v0.1.1`.
