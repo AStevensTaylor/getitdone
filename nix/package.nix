@@ -22,6 +22,8 @@ in
         ../public
         ../assets
         ../test
+        # A test checks that it names every route
+        ../docs
         # Tests compare these with their counterparts
         ../mobile/src/nag.ts
         ../mobile/src/choose.ts

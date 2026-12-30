@@ -46,7 +46,7 @@ test("the phone keeps the same times as the server", () => {
 
 test("what a reminder says", () => {
   const minute = 60_000;
-  assert.deepEqual([180, 60, 0, -1, -15, -60, -180].map((m) => dueIn(m * minute)), ["It's due in 3 hours.", "It's due in 60 minutes.", "It's due now.", "It's due now.", "It was due 15 minutes ago.", "It was due an hour ago.", "It was due 3 hours ago."]);
+  assert.deepEqual([180, 179, 90, 60, 0, -1, -15, -60, -180].map((m) => dueIn(m * minute)), ["It's due in 3 hours.", "It's due in 3 hours.", "It's due in 1 hour 30 minutes.", "It's due in 60 minutes.", "It's due now.", "It's due now.", "It was due 15 minutes ago.", "It was due an hour ago.", "It was due 3 hours ago."]);
 });
 
 /** A task that keeps reminding, and how many times it did between two moments, minute by minute. */

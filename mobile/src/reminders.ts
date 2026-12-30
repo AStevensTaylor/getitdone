@@ -24,7 +24,11 @@ function timesOf(t: Task, ahead: number): number[] {
   return t.after ? [] : [Math.max(Date.parse(t.due) - ahead, t.opensAt ? Date.parse(t.opensAt) : 0)];
 }
 
-const inWords = (ms: number) => (ms < 3_600_000 ? `${Math.round(ms / 60_000)} minutes` : ms === 3_600_000 ? "an hour" : `${Math.round(ms / 3_600_000)} hours`);
+function inWords(ms: number): string {
+  const minutes = Math.round(ms / 60_000), h = Math.floor(minutes / 60), m = minutes % 60;
+  if (minutes === 60) return "an hour";
+  return [h && `${h} ${h === 1 ? "hour" : "hours"}`, m && `${m} ${m === 1 ? "minute" : "minutes"}`].filter(Boolean).join(" ");
+}
 const describe = (sinceDue: number) => (sinceDue === 0 ? "It's due now." : sinceDue < 0 ? `It's due in ${inWords(-sinceDue)}.` : `It was due ${inWords(sinceDue)} ago.`);
 
 /** What's set, by id. Null: not known, as the app has just started. */

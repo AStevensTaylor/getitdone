@@ -16,8 +16,8 @@ interface Updates {
   allowed(): boolean;
   askAllowed(): void;
   /**
-   * Install this file over the app, which closes it. Only comes back when that didn't happen, and says why. `quietly`:
-   * give up instead of asking the person.
+   * Install this file over the app, which closes it. Only comes back when that didn't happen yet, and says why: "asked"
+   * when Android is asking the person. `quietly`: give up instead of asking, or if the app is opened meanwhile ("in use").
    */
   install(path: string, quietly: boolean): Promise<string>;
 }

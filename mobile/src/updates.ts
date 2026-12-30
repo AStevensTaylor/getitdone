@@ -68,8 +68,8 @@ async function check(byHand: boolean) {
 export async function install(): Promise<void> {
   if (!Updates.allowed()) return Updates.askAllowed();
   const problem = await Updates.install(path(), false);
-  // They changed their mind
-  if (problem !== "stopped") throw new Error(`Android couldn't install the update: ${problem}`);
+  // "asked": it's up to them now, in Android's own window
+  if (problem !== "asked") throw new Error(`Android couldn't install the update: ${problem}`);
 }
 
 /** Check, and install what's ready if nobody would notice. For when Android runs the app in the background. */
@@ -80,5 +80,7 @@ export async function updateQuietly(): Promise<void> {
   if (kv.getItemSync("updateTried") === ready.hash) return;
   kv.setItemSync("updateTried", ready.hash);
   const problem = await Updates.install(path(), true);
+  // They opened the app meanwhile, so there'll be another time
+  if (problem === "in use") kv.removeItemSync("updateTried");
   console.warn("Update:", problem);
 }

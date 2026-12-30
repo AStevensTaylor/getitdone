@@ -24,11 +24,14 @@ private const val RESULT = "app.getitdone.updates.RESULT"
 
 /** Installs a newer build of this app over itself. Android refuses one that's older or signed with another key. */
 class UpdatesModule : Module() {
+  @Volatile private var onScreen = false
   private val context get() = requireNotNull(appContext.reactContext)
   private val installed: PackageInfo get() = context.packageManager.getPackageInfo(context.packageName, 0)
 
   override fun definition() = ModuleDefinition {
     Name("Updates")
+    OnActivityEntersForeground { onScreen = true }
+    OnActivityEntersBackground { onScreen = false }
     Constant("version") { installed.versionName ?: "" }
     Constant("code") { PackageInfoCompat.getLongVersionCode(installed).toDouble() }
     Constant("canBeQuiet") { Build.VERSION.SDK_INT >= 31 }
@@ -70,6 +73,11 @@ class UpdatesModule : Module() {
           file.inputStream().use { it.copyTo(out) }
           session.fsync(out)
         }
+        // Copying took a while
+        if (quietly && onScreen) {
+          session.abandon()
+          return promise.resolve("in use")
+        }
         // Mutable, as Android fills in the result
         val mutable = if (Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_MUTABLE else 0
         val result = PendingIntent.getBroadcast(context, id, Intent(RESULT).setPackage(context.packageName), PendingIntent.FLAG_UPDATE_CURRENT or mutable)
@@ -87,13 +95,14 @@ class UpdatesModule : Module() {
       if (intent.getIntExtra(PackageInstaller.EXTRA_SESSION_ID, id) != id) return
       val status = intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE)
       if (status == PackageInstaller.STATUS_PENDING_USER_ACTION && !quietly) {
+        // Not waiting for the answer: they may leave that window open, and Android says itself if it fails
         IntentCompat.getParcelableExtra(intent, Intent.EXTRA_INTENT, Intent::class.java)?.let { context.startActivity(it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
-        return
+        context.unregisterReceiver(this)
+        return promise.resolve("asked")
       }
       context.unregisterReceiver(this)
       promise.resolve(when (status) {
         PackageInstaller.STATUS_PENDING_USER_ACTION -> "ask".also { runCatching { context.packageManager.packageInstaller.abandonSession(id) } }
-        PackageInstaller.STATUS_FAILURE_ABORTED -> "stopped"
         else -> intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE) ?: "failed"
       })
     }

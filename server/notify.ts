@@ -56,9 +56,11 @@ export class WebPush implements Push {
 export function dueIn(ms: number): string {
   const minutes = Math.round(ms / 60_000);
   const hours = Math.round(minutes / 60);
+  // To five minutes, as a reminder can go out a minute late
+  const near = Math.round(minutes / 5) * 5, h = Math.floor(near / 60), m = near % 60;
   if (minutes <= -2) return minutes > -60 ? `It was due ${-minutes} minutes ago.` : hours === -1 ? "It was due an hour ago." : `It was due ${-hours} hours ago.`;
   if (minutes < 2) return "It's due now.";
-  return minutes < 90 ? `It's due in ${minutes} minutes.` : `It's due in ${hours} hours.`;
+  return minutes < 90 ? `It's due in ${minutes} minutes.` : `It's due in ${h} ${h === 1 ? "hour" : "hours"}${m ? ` ${m} minutes` : ""}.`;
 }
 
 export class Notifier {

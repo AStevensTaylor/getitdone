@@ -4,6 +4,7 @@ import { DatabaseSync } from "node:sqlite";
 import { randomUUID } from "node:crypto";
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { AGENT_LOGIN, Agents, AGENTS_SCHEMA, type Agent } from "./agents.ts";
 import type { DeviceKey } from "./attestation.ts";
 import { NO_EXTRAS, withExtras, type ExtraInput, type Extras, type Tag } from "./extras.ts";
 import { hourIn, nagDue, nagTimes } from "./nag.ts";
@@ -232,6 +233,7 @@ export class Store {
   #now: () => number;
   #inTx = false;
   readonly shop: Shop;
+  readonly agents: Agents;
 
   constructor(dir: string, now: () => number = Date.now) {
     this.#photoDir = join(dir, "photos");
@@ -240,6 +242,7 @@ export class Store {
     this.#db.exec("PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;");
     this.#db.exec(SCHEMA);
     this.#db.exec(SHOP_SCHEMA);
+    this.#db.exec(AGENTS_SCHEMA);
     // Databases from before tasks had steps
     this.#addColumn("tasks", "steps", "TEXT NOT NULL DEFAULT '[]'");
     this.#addColumn("photos", "stepId", "TEXT");
@@ -274,6 +277,7 @@ export class Store {
     this.#addColumn("users", "reviewed", "TEXT");
     this.#addColumn("tasks", "timerAt", "TEXT");
     this.#now = now;
+    this.agents = new Agents(this.#db, now);
     this.shop = new Shop(this.#db, now, (userId, timeZone) => this.stats(userId, timeZone), (userId) => this.timeZone(userId));
     // Tasks closed before there were points
     for (const row of this.#db.prepare(`${SELECT_TASK} WHERE t.status <> 'open' AND t.ownerId IS NOT NULL AND t.id NOT IN (SELECT taskId FROM results)`).all()) this.#addResult(asTask(row));
@@ -339,7 +343,7 @@ export class Store {
     const known = this.#db.prepare("SELECT * FROM users WHERE login = ?").get(login) as unknown as User | undefined;
     if (known && known.name === name) return known;
     return this.#tx(() => {
-      const users = this.users();
+      const users = this.users().filter((u) => !u.login.startsWith(AGENT_LOGIN));
       // The app was used without sign-in until now: this is the same person, so they keep their tasks
       const before = known ?? (users.length === 1 && users[0]!.login === LOCAL_LOGIN ? users[0] : undefined);
       const id = before?.id ?? randomUUID();
@@ -381,6 +385,41 @@ export class Store {
 
   hasDevice(userId: string, point: string): boolean {
     return this.#db.prepare("SELECT 1 FROM devices WHERE point = ? AND userId = ?").get(point, userId) !== undefined;
+  }
+
+  /**
+   * Disconnect an agent. One that was a user of its own leaves nobody stuck: what it was to do goes back, what it gave
+   * others becomes theirs, and nobody has to wait for it to agree or take its turn.
+   */
+  removeAgent({ id, userId, ownerId, name }: Agent): void {
+    const own = userId !== ownerId;
+    this.#tx(() => {
+      this.agents.remove(id);
+      if (!own) return;
+      const open = this.#db.prepare(`${SELECT_TASK} WHERE t.status = 'open'`).all().map(asTask);
+      for (const t of open) {
+        if (t.rotation.includes(userId)) this.leaveTurns(t.id, userId);
+        if (t.partnerId === userId) {
+          this.setExtras(t.id, { partnerId: null });
+          this.#db.prepare("UPDATE tasks SET unlockAsked = NULL WHERE id = ?").run(t.id);
+        }
+        const now = this.get(t.id)!;
+        if (now.creatorId === userId) this.#db.prepare("UPDATE tasks SET creatorId = ownerId WHERE id = ?").run(t.id);
+        else if (now.ownerId === userId) this.handBack(t.id);
+      }
+      for (const u of this.users()) {
+        const settings = this.settings(u.id);
+        if (settings.partnerId === userId) this.saveSettings(u.id, { ...settings, partnerId: null, partnerShop: false });
+      }
+      this.#db.prepare("DELETE FROM rewards WHERE ownerId = ?1 OR buyerId = ?1").run(userId);
+    });
+    if (!own) return;
+    // Its own tasks go with it
+    for (const t of this.open(userId)) this.remove(t.id);
+    const mentioned = this.#db.prepare("SELECT 1 FROM tasks WHERE ownerId = ?1 OR creatorId = ?1 OR extras LIKE '%' || ?1 || '%' UNION ALL SELECT 1 FROM purchases WHERE userId = ?1 OR giverId = ?1").get(userId);
+    // What others did with it still says who it was
+    if (mentioned) this.#db.prepare("UPDATE users SET name = ? WHERE id = ?").run(`${name} (disconnected)`, userId);
+    else this.#db.prepare("DELETE FROM users WHERE id = ?").run(userId);
   }
 
   places(userId: string): Place[] {
@@ -602,8 +641,10 @@ export class Store {
         if (seriesId) this.#db.prepare("DELETE FROM series WHERE id = ?").run(seriesId);
         seriesId = input.repeat && input.due ? this.#addSeries(input.repeat, input.due, input.timeZone) : null;
       }
-      // Putting it off doesn't move its start, so that only changes with what it's worked out from
-      const opens = !newRhythm && task.due === input.due && task.startTime === startTime ? task.opensAt : opensAt(input.due, startTime, input.timeZone, newRhythm ? null : this.#lastDue(seriesId));
+      // Putting it off doesn't move its start: that's still worked out from when it was due before
+      const sameDue = !newRhythm && task.due === input.due;
+      const opens = sameDue && task.startTime === startTime ? task.opensAt
+        : opensAt(sameDue && task.snoozed ? task.firstDue : input.due, startTime, this.#zoneOfSeries(seriesId) ?? input.timeZone, newRhythm ? null : this.#lastDue(seriesId));
       this.#db
         .prepare("UPDATE tasks SET seriesId = ?, title = ?, notes = ?, due = ?, opensAt = ?, proof = ?, standard = ?, steps = ?, ownerId = ?, reminded = reminded AND due IS ?, firstDue = coalesce(firstDue, ?), place = ?, size = ?, extras = ? WHERE id = ?")
         .run(seriesId, input.title, input.notes, input.due, opens, input.proof, input.standard, JSON.stringify(input.steps ? editSteps(task.steps, input.steps) : task.steps), input.ownerId ?? task.ownerId, input.due, input.due, input.place ? JSON.stringify(input.place) : null, input.size ?? task.size, JSON.stringify({ ...withExtras(task, input), startTime: input.due && startTime }), id);
@@ -612,6 +653,11 @@ export class Store {
       if (task.timerAt && (input.proof !== "timer" || (input.ownerId ?? task.ownerId) !== task.ownerId)) this.setTimer(id, null);
       return this.get(id);
     });
+  }
+
+  /** Every run of a repeating task goes by the time zone it was set up in, wherever it's edited. */
+  #zoneOfSeries(seriesId: string | null): string | undefined {
+    return (this.#db.prepare("SELECT timeZone FROM series WHERE id = ?").get(seriesId) as { timeZone: string } | undefined)?.timeZone;
   }
 
   /** When the last closed run of a repeating task was due. */

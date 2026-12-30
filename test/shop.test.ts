@@ -288,6 +288,13 @@ test("a partner sets up someone's shop with them, once they're let in", async (t
   assert.equal((await bob.call("PUT", `rewards/${offer.id}`, offer)).status, 404);
   assert.equal((await bob.shop()).managed[0].rewards.length, 1);
 
+  // An older app sends back what was set for the last partner, or leaves it out. Neither lets the new one in
+  for (const old of [{ partnerShop: true }, {}]) {
+    await alice.call("PUT", "settings", { partnerId: bob.id, partnerShop: true, shopWith: bob.id });
+    assert.equal((await bob.shop()).managed.length, 1);
+    await alice.call("PUT", "settings", { partnerId: carol.id, ...old });
+    assert.deepEqual((await carol.shop()).managed, []);
+  }
   await alice.call("PUT", "settings", { partnerId: carol.id, partnerShop: false });
   assert.deepEqual([(await bob.shop()).managed, (await carol.shop()).managed], [[], []]);
   assert.equal((await bob.call("DELETE", `rewards/${own.id}`)).status, 404);

@@ -183,7 +183,7 @@ function apply(view, op) {
   if (op.method === "PUT") {
     const { steps, timeZone: _, ...fields } = op.body;
     leave();
-    if (task.due !== fields.due || task.repeat !== fields.repeat || (task.startTime ?? null) !== fields.startTime) task.opensAt = opensFrom(fields.due, fields.startTime);
+    task.opensAt = opensAfter(task, fields);
     Object.assign(task, fields, { upcoming: [], place: placeOf(view, task, fields.placeId), tag: tagOf(view, task, fields.tagId), steps: steps.map((s) => task.steps.find((was) => was.id === s.id && Object.assign(was, s)) ?? { ...s, done: false, photo: null }) });
     return place(task);
   }
@@ -225,6 +225,14 @@ function opensFrom(due, startTime) {
   const end = new Date(due), [hour, minute] = startTime.split(":").map(Number);
   const at = (days) => new Date(end.getFullYear(), end.getMonth(), end.getDate() - days, hour, minute);
   return (at(0) < end ? at(0) : at(1)).toISOString();
+}
+/** When a task can be done from after an edit. Putting it off doesn't move that. See edit() in server/store.ts. */
+function opensAfter(task, { due, repeat, startTime }) {
+  if (task.due !== due || task.repeat !== repeat) return opensFrom(due, startTime);
+  if ((task.startTime ?? null) === (startTime ?? null)) return task.opensAt;
+  const opens = opensFrom(task.snoozed ? task.firstDue : due, startTime);
+  // It may be waiting for the last run's due time, which only the server knows
+  return repeat && task.opensAt && (!opens || opens < task.opensAt) ? task.opensAt : opens;
 }
 /** A date as the value of a datetime-local field. */
 const localValue = (d) => new Date(d.getTime() - d.getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
@@ -703,7 +711,9 @@ const syncStandard = () => {
 const syncStart = () => {
   const due = field("due").value, start = field("startTime");
   start.disabled = !due;
-  const opens = due && opensFrom(new Date(due).toISOString(), start.value);
+  // Put off, it still opens when it did
+  const from = due && editing?.snoozed && editing.due && due === localValue(new Date(editing.due)) ? editing.firstDue : due;
+  const opens = from && opensFrom(new Date(from).toISOString(), start.value);
   $("#opens").hidden = !opens;
   if (opens) $("#opens").textContent = `It waits under "Coming up", and can be done from ${when(opens)}.${field("repeat").value ? " The same goes for each repeat." : ""}`;
 };
@@ -958,6 +968,7 @@ $("#open-settings").onclick = () => {
   $(".error", settingsForm).textContent = "";
   showPlaceList();
   showTagList();
+  void showAgents();
   void showInstall();
   $("#settings").showModal();
 };
@@ -972,6 +983,7 @@ settingsForm.onsubmit = async (event) => {
       cameraOnly: setting("cameraOnly").checked,
       partnerId: setting("partnerId").value || null,
       partnerShop: setting("partnerId").value !== "" && setting("partnerShop").checked,
+      shopWith: setting("partnerShop").checked ? setting("partnerId").value : null,
       detail: setting("detail").value,
       photos: setting("photos").value,
       remindBefore: Number(setting("remindBefore").value),
@@ -1112,6 +1124,72 @@ function showTagList() {
     onclick: () => changePlaces("DELETE", `tags/${t.id}`).then(showTagList).catch((e) => ($(".error", settingsForm).textContent = e.message)),
   }))));
 }
+// ---- Agents ----
+
+const agentForm = $("#agent form");
+/** `agents`: what the server just sent, if it did. */
+async function showAgents(agents = null) {
+  const say = (textContent) => $("#agents").replaceChildren(el("li", { className: "soft", textContent }));
+  try {
+    agents ??= await api("GET", "agents");
+  } catch (e) {
+    return say(e.message);
+  }
+  $("#agents").replaceChildren(...agents.map((a) => el("li", {},
+    el("span", { textContent: `${a.name}, ${a.as === "me" ? "acting as you" : "its own user"}, ${a.usedAt ? `last used ${when(a.usedAt)}` : "not used yet"}` }),
+    el("button", {
+      type: "button",
+      className: "quiet",
+      textContent: "Disconnect",
+      ariaLabel: `Disconnect ${a.name}`,
+      onclick: async () => {
+        if (!confirm(`Disconnect "${a.name}"? Its token stops working.${a.as === "me" ? "" : " Its own list and rewards are deleted, and tasks it gave others become theirs."}`)) return;
+        try {
+          await showAgents(await api("DELETE", `agents/${a.id}`));
+          void sync();
+        } catch (e) {
+          $(".error", settingsForm).textContent = e.message;
+        }
+      },
+    }),
+  )));
+}
+$("#add-agent").onclick = () => {
+  agentForm.reset();
+  $("#agent-fields").hidden = false;
+  $("#agent-token").hidden = true;
+  $(".primary", agentForm).hidden = false;
+  $(".cancel", agentForm).textContent = "Cancel";
+  $(".error", agentForm).textContent = "";
+  $("#agent").showModal();
+};
+agentForm.onsubmit = async (event) => {
+  event.preventDefault();
+  const { as, token } = agentForm.elements;
+  const connect = $(".primary", agentForm);
+  connect.disabled = true;
+  try {
+    token.value = (await api("POST", "agents", { name: agentForm.elements.namedItem("name").value, as: as.value })).token;
+    $("#agent-fields").hidden = connect.hidden = true;
+    $("#agent-token").hidden = false;
+    $(".cancel", agentForm).textContent = "Close";
+    token.select();
+    void showAgents();
+    void sync();
+  } catch (e) {
+    $(".error", agentForm).textContent = e.message;
+  }
+  connect.disabled = false;
+};
+$("#copy-token").onclick = async () => {
+  await navigator.clipboard.writeText(agentForm.elements.token.value);
+  $("#copy-token").textContent = "Copied";
+  setTimeout(() => ($("#copy-token").textContent = "Copy"), 2000);
+};
+$(".cancel", agentForm).onclick = () => $("#agent").close();
+// It isn't left in the page
+$("#agent").onclose = () => (agentForm.elements.token.value = "");
+
 async function changePlaces(method, path, body) {
   const next = await api(method, path, body);
   await Outbox.set("state", next);

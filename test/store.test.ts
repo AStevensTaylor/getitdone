@@ -147,3 +147,11 @@ test("nobody is reminded before a task can be done", (t) => {
   set("2026-12-02T06:00:00Z");
   assert.equal(store.takeDue().length, 1);
 });
+
+test("a changed start time goes by the task's own time zone, and by when it was due before it was put off", (t) => {
+  const { store } = clockStore(t, "2026-12-02T07:00:00Z");
+  const { id } = store.add(teeth);
+  assert.equal(opens(store.edit(id, { ...teeth, startTime: "06:30", timeZone: "America/New_York" })), "02T06:30");
+  store.snooze(id, "2026-12-03T08:00:00.000Z", store.me);
+  assert.equal(opens(store.edit(id, { ...teeth, due: "2026-12-03T08:00:00.000Z", startTime: "05:00" })), "02T05:00");
+});

@@ -121,7 +121,7 @@ function apply(view: State, op: Op): void {
   if (op.method === "PUT") {
     const { steps, timeZone: _, placeId, tagId, ...fields } = op.body as TaskBody;
     leave();
-    if (task.due !== fields.due || task.repeat !== fields.repeat || (task.startTime ?? null) !== (fields.startTime ?? null)) task.opensAt = opensFrom(fields.due, fields.startTime);
+    task.opensAt = opensAfter(task, fields);
     Object.assign(task, fields, { upcoming: [], place: placeOf(placeId, task), tag: tagOf(tagId, task), steps: steps.map((s) => ({ done: false, photo: null, ...task.steps.find((was) => was.id === s.id), ...s })) });
     put(task);
     return;
@@ -141,6 +141,15 @@ function apply(view: State, op: Op): void {
   else if (action === "lock") Object.assign(task, { persistent: task.persistent || (!task.locked && view.settings.persist === "locked"), locked: true, unlockAt: null, unlockAsked: null });
   else if (action === "unlock" && task.partnerId) task.unlockAsked ??= new Date(op.at).toISOString();
   else if (action === "unlock") task.unlockAt ??= new Date(op.at + 24 * 3_600_000).toISOString();
+}
+
+/** When a task can be done from after an edit. Putting it off doesn't move that. See edit() in server/store.ts. */
+export function opensAfter(task: Pick<Task, "due" | "firstDue" | "repeat" | "snoozed" | "startTime" | "opensAt">, { due, repeat, startTime }: Pick<Task, "due" | "repeat" | "startTime">): string | null {
+  if (task.due !== due || task.repeat !== repeat) return opensFrom(due, startTime);
+  if ((task.startTime ?? null) === (startTime ?? null)) return task.opensAt;
+  const opens = opensFrom(task.snoozed ? task.firstDue : due, startTime);
+  // It may be waiting for the last run's due time, which only the server knows
+  return repeat && task.opensAt && (!opens || opens < task.opensAt) ? task.opensAt : opens;
 }
 
 /** The times a task can be put off to. Days keep the time of day it was due. */

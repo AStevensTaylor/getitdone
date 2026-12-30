@@ -105,3 +105,11 @@ test("a plan can use a timer, a health goal or a saved tag, but only for an app 
   assert.deepEqual(older.got, ["none", undefined, undefined, undefined, null]);
   assert.doesNotMatch(older.asked, /timer|Pill box/);
 });
+
+test("a start time alone makes it due by the end of the day", async (t) => {
+  const answer = { seen: "", title: "Call Mum", notes: "", repeat: "no", due_date: "2026-07-02", due_time: "", start_time: "19:00", time_given: true, place: "", size: "tiny", proof: "none", standard: "", steps: [] };
+  const { vision } = await model(t, [JSON.stringify(answer), JSON.stringify({ ...answer, start_time: "10:00" })]);
+  const plan = async () => { const p = await vision.plan("call mum tomorrow", "UTC", { detail: "normal", photos: "normal" }, [], null, [], Date.parse("2026-07-01T10:00:00Z")); return [p.startTime, p.due]; };
+  assert.deepEqual(await plan(), ["19:00", "2026-07-02T23:59:00.000Z"]);
+  assert.deepEqual(await plan(), ["10:00", "2026-07-02T18:00:00.000Z"]);
+});

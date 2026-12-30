@@ -364,11 +364,14 @@ export class LocalVision implements Vision {
     if (!title) throw new NoAnswer("The model couldn't work that out. Try putting it another way.");
     const place = places.find((p) => p.name.toLowerCase() === r.place.trim().toLowerCase());
     const repeat = r.repeat === "no" ? null : r.repeat;
-    const planned = firstDue(r.due_date, r.due_time, timeZone, repeat, now);
+    const clock = (due: string) => Temporal.Instant.from(due).toZonedDateTimeISO(timeZone).toPlainTime().toString({ smallestUnit: "minute" });
+    const given = /^([01]\d|2[0-3]):[0-5]\d$/.test(r.start_time) ? r.start_time : null;
+    let planned = firstDue(r.due_date, r.due_time, timeZone, repeat, now);
+    // "Not before 7pm" and no more: the usual due time would be too early
+    if (planned && given && !r.due_time && clock(planned) <= given) planned = firstDue(r.due_date, "23:59", timeZone, repeat, now);
     // A time they gave always stands
     // Without a due time there's nothing to start before, and one at the due time says nothing
-    const start = planned && /^([01]\d|2[0-3]):[0-5]\d$/.test(r.start_time) ? r.start_time : null;
-    const startTime = start === null || start === Temporal.Instant.from(planned!).toZonedDateTimeISO(timeZone).toPlainTime().toString({ smallestUnit: "minute" }) ? null : start;
+    const startTime = planned && given !== clock(planned) ? given : null;
     const due = planned && !startTime && !(r.time_given && r.due_time) && !namesTime(description) ? aroundBusy(planned, busy, timeZone, repeat, now) : planned;
     const more = proofs.length && !place ? appProof(r as z.infer<typeof PlannedExtra>, extra) : null;
     const proven = place || more?.proof;

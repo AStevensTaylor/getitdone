@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { pipeline } from "node:stream/promises";
 import { z } from "zod";
 import { Busy } from "./busy.ts";
+import { AgentBody } from "./agents.ts";
 import type { Checker } from "./checker.ts";
 import { ExtraInput, type Tag } from "./extras.ts";
 import { identify, type AuthMode } from "./identity.ts";
@@ -391,14 +392,18 @@ export function createApp({ store, checker, vision, notifier, push, maps, auth, 
 
   async function api(req: IncomingMessage, res: ServerResponse, path: string): Promise<void> {
     const method = req.method ?? "GET";
+    // Whoever sends a token is who it says, whichever device it comes from. Pages elsewhere can't know one
+    const token = /^Bearer (.+)$/i.exec(req.headers.authorization ?? "")?.[1];
+    const agent = token === undefined ? null : store.agents.userOf(token.trim());
+    if (token !== undefined && !agent) throw new HttpError(401, "This access token isn't valid. It may have been disconnected.");
     // Browsers won't let another site send this header, so a page elsewhere can't act on the app
-    if (method !== "GET" && req.headers["x-getitdone"] !== "1") throw new HttpError(403, "Missing the app's header.");
+    if (!agent && method !== "GET" && req.headers["x-getitdone"] !== "1") throw new HttpError(403, "Missing the app's header.");
     store.sweep();
     // Before anyone can delete a run that was just missed
     void notifier.news();
-    const who = identify(req, auth);
-    if (!who) throw new HttpError(401, auth === "tailscale" ? "Open the app at its Tailscale address, from a device signed in to Tailscale." : "Open the app at http://localhost.");
-    const me = store.signIn(who.login, who.name);
+    const who = agent ? null : identify(req, auth);
+    if (!who && !agent) throw new HttpError(401, auth === "tailscale" ? "Open the app at its Tailscale address, from a device signed in to Tailscale." : "Open the app at http://localhost.");
+    const me = who ? store.signIn(who.login, who.name) : store.user(agent!)!;
 
     // Made by someone else, who used this device before
     const by = req.headers["x-me"];
@@ -549,8 +554,11 @@ export function createApp({ store, checker, vision, notifier, push, maps, auth, 
         if (change.partnerId) checkPerson(settings.data.partnerId ?? undefined);
         commit(() => {
           const before = store.settings(me.id);
-          store.saveSettings(me.id, settings.data);
-          const { partnerId, partnerShop } = settings.data;
+          const { partnerId } = settings.data;
+          // Letting one partner in says nothing about the next. An older app sends back what was set for the last one, so a
+          // new one is only let in by an app that names them
+          const partnerShop = settings.data.partnerShop && partnerId !== null && (partnerId === before.partnerId || change.shopWith === partnerId);
+          store.saveSettings(me.id, { ...settings.data, partnerShop });
           if (partnerId && partnerShop && !(before.partnerShop && before.partnerId === partnerId)) void notifier.sharedShop(partnerId, me.id);
         });
         break;
@@ -803,6 +811,19 @@ export function createApp({ store, checker, vision, notifier, push, maps, auth, 
         const timeZone = new URL(req.url!, "http://localhost").searchParams.get("timeZone");
         if (!isTimeZone(timeZone)) throw new HttpError(400, "Unknown time zone");
         return json(res, 200, store.review(me.id, timeZone));
+      }
+      case "GET agents":
+      case "POST agents":
+      case "DELETE agents/:id": {
+        // Or one that was let in could let in more, and stay after it's disconnected
+        if (agent) throw new HttpError(403, "Only a person can connect and disconnect agents, in the app.");
+        if (method === "POST") return json(res, 200, store.agents.add(await readJson(req, AgentBody), me.id));
+        if (method === "DELETE") {
+          const found = store.agents.get(id!);
+          if (found?.ownerId !== me.id) throw new HttpError(404, "That agent is gone.");
+          store.removeAgent(found);
+        }
+        return json(res, 200, store.agents.list(me.id).map(({ id, name, userId, createdAt, usedAt }) => ({ id, name, as: userId === me.id ? "me" : "itself", createdAt, usedAt })));
       }
       case "GET push":
         return json(res, 200, { publicKey: push.publicKey });

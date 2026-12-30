@@ -268,6 +268,30 @@
   </form>
 </dialog>
 
+<dialog id="agent" aria-labelledby="agent-title">
+  <form method="dialog">
+    <h2 id="agent-title">Connect an agent</h2>
+    <div id="agent-fields">
+      <label>Name <input name="name" maxlength="40" required autocomplete="off" placeholder="Helper"></label>
+      <fieldset>
+        <legend>What it can do</legend>
+        <label class="choice"><input type="radio" name="as" value="itself" checked> <span>Be its own user: it has its own list, and can give tasks to people and be given them. It can't see your list.</span></label>
+        <label class="choice"><input type="radio" name="as" value="me"> <span>Act as you: it sees and can change everything you can.</span></label>
+      </fieldset>
+    </div>
+    <div id="agent-token" hidden>
+      <label>Access token <input name="token" readonly></label>
+      <p class="soft">Copy it now, as it can't be shown again. Anyone who has it and can reach your server can use it, until you disconnect the agent.</p>
+      <button type="button" id="copy-token">Copy</button>
+    </div>
+    <p class="error" role="alert"></p>
+    <div class="actions">
+      <button type="button" class="cancel">Cancel</button>
+      <button class="primary">Connect</button>
+    </div>
+  </form>
+</dialog>
+
 <dialog id="snooze" aria-labelledby="snooze-title">
   <h2 id="snooze-title" tabindex="-1">Put it off until</h2>
   <p class="soft" hidden></p>
@@ -347,6 +371,12 @@
       <legend>NFC tags</legend>
       <ul id="tags"></ul>
       <p class="soft">Save a tag in the Android app, under Settings. A task can then ask you to tap it.</p>
+    </fieldset>
+    <fieldset>
+      <legend>Agents</legend>
+      <p class="soft">Let a script or an AI agent use your server, with an access token instead of a sign-in.</p>
+      <ul id="agents"></ul>
+      <button type="button" id="add-agent">Connect an agent</button>
     </fieldset>
     <label>Remind me
       <select name="remindBefore">

@@ -176,7 +176,7 @@ export function Editor({ task, copy, start, onClose }: { task: Task | null; copy
             <Button label={draft.startTime ?? "Pick a start time"} onPress={() => pickStart(draft.startTime, (startTime) => set({ startTime }))} />
             {draft.startTime && <Button kind="quiet" label="Clear" onPress={() => set({ startTime: null })} />}
           </View>
-          {draft.startTime && <T kind="soft">{`It waits under "Coming up", and can be done from ${when(opensFrom(draft.due, draft.startTime)!)}.${draft.repeat ? " The same goes for each repeat." : ""}`}</T>}
+          {draft.startTime && <T kind="soft">{`It waits under "Coming up", and can be done from ${when(opensFrom(task?.snoozed && task.due === draft.due ? task.firstDue : draft.due, draft.startTime)!)}.${draft.repeat ? " The same goes for each repeat." : ""}`}</T>}
         </View>
       )}
       <Choice<Repeat | null> label="Repeats" value={draft.repeat} onChange={(repeat) => set({ repeat })} options={[[null, "Just once"], ["daily", "Every day"], ["weekdays", "Weekdays"], ["weekly", "Every week"], ["fortnightly", "Every two weeks"], ["monthly", "Every month"]]} />

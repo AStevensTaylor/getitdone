@@ -22,6 +22,7 @@ A to-do list that checks your work. One small server holds your tasks and photos
 - **Works offline**: carry on without a connection, photos included. Changes go out when you're back.
 - **Rewards**: spend the points you've earned on treats you set yourself, or offer some to others.
 - **Hard to keep putting off**: tasks can keep reminding you until they're done, putting one off again asks what's in the way, and a weekly review shows what's stuck.
+- **Scripts and AI agents** can use it too, as users of their own or as you.
 - **Share to it**: send text from another app, or a picture on Android, and it becomes a task.
 - **Reminders**: a notification when something is due, when you're given a task, or when a slow photo check finishes.
 
@@ -115,6 +116,10 @@ News from other people, such as being given a task or asked to unlock one, comes
 Choose GetItDone in another app's share menu. The Android app takes text or one picture, which becomes the photo of how it looks now, and starts planning. You check the plan before it's saved. The installed web app takes text only, on Android, and waits for you to choose "Plan it".
 
 Links that start with `getitdone://` open a page in the Android app: `getitdone://add`, or `getitdone://task/` and a task's id. They can't change anything.
+
+## Scripts and AI agents
+
+Anything that can send HTTP requests can use the server. In the web app, choose "Connect an agent" in Settings to get an access token. The agent is then either a user of its own, which can be given tasks, give them, or be someone's accountability partner, or it acts as you. [docs/automation.md](docs/automation.md) has the API, with examples and text to give an agent.
 
 ## The vision model
 

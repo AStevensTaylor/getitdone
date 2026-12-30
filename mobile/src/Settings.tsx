@@ -33,7 +33,7 @@ export function Settings({ onClose, onServer }: { onClose: () => void; onServer:
   const { ok, why } = verification();
   if (adding) return <AddPlace onClose={() => setAdding(false)} />;
   return (
-    <Page title="Settings" onClose={onClose} footer={<Button kind="primary" label="Save" busy={busy} onPress={() => void work(async () => { setState(await api<State>("PUT", "settings", v)); onClose(); })} />}>
+    <Page title="Settings" onClose={onClose} footer={<Button kind="primary" label="Save" busy={busy} onPress={() => void work(async () => { setState(await api<State>("PUT", "settings", { ...v, shopWith: v.partnerShop ? v.partnerId : null })); onClose(); })} />}>
       <T kind="heading" style={{ marginTop: 0 }}>New tasks</T>
       <T kind="soft">Tasks you've already added keep the rules they were added with, so changing these isn't a way out.</T>
       <Tick label="Lock every task when I add it" checked={v.lockNew} onChange={(lockNew) => set({ lockNew })} />
