@@ -4,7 +4,7 @@ name: Desktop apps
 
 on:
   push:
-    branches: [main, desktop]
+    branches: [main]
     tags: ["v*"]
     paths: ["desktop/**", "mobile/src/**", "assets/**", ".github/workflows/desktop.yml"]
   pull_request:
