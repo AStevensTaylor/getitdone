@@ -43,7 +43,9 @@ Without a token, Tailscale tells the server who you are.
 class Problem extends Error {}
 
 const configDir = process.env.GETITDONE_CONFIG || join(process.platform === "win32" ? process.env.APPDATA || homedir() : process.env.XDG_CONFIG_HOME || join(homedir(), ".config"), "getitdone-cli");
-const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+// What Node says when it can't tell
+const timeZone = !zone || zone === "Etc/Unknown" ? "UTC" : zone;
 
 function saved(/** @type {string} */ name) {
   try {

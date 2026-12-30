@@ -11,5 +11,5 @@
     "skipLibCheck": true,
     "types": ["node"]
   },
-  "files": ["address.js", "cli/build.js", "cli/getitdone.js", "prepare.js"]
+  "files": ["address.js", "cli/build.js", "cli/getitdone.js", "prepare.js", "test/smoke.js"]
 }

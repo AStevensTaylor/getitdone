@@ -14,10 +14,6 @@ on:
 permissions:
   contents: read
 
-concurrency:
-  group: desktop-${{ github.ref }}
-  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
-
 env:
   NODE: 26
 
@@ -37,12 +33,22 @@ jobs:
         working-directory: desktop
       - run: npm run check
         working-directory: desktop
-      - run: node --test test/cli.test.ts
+      # The test's own server can't clear up after itself on Windows
+      - if: runner.os != 'Windows'
+        run: node --test test/cli.test.ts
       - run: node cli/build.js --program
         working-directory: desktop
-      - name: Start the program
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends xvfb imagemagick
+      - name: Send the screen as proof
         shell: bash
-        run: desktop/dist/getitdone-cli-* --help
+        run: |
+          program=$(ls desktop/dist/getitdone-cli-*)
+          if [ "$RUNNER_OS" = Linux ]; then xvfb-run -s "-screen 0 1280x1000x24" node desktop/test/smoke.js terminal "$program"
+          else node desktop/test/smoke.js terminal "$program"; fi
+      - if: always()
+        uses: actions/upload-artifact@v7.0.2
+        with: { name: "looks-terminal-${{ matrix.os }}", path: desktop/dist/smoke, if-no-files-found: ignore }
       - uses: actions/upload-artifact@v7.0.2
         with:
           name: terminal-${{ matrix.os }}
@@ -51,7 +57,7 @@ jobs:
             ${{ matrix.os == 'ubuntu-latest' && 'desktop/dist/getitdone.mjs' || '' }}
 
   linux:
-    runs-on: ubuntu-26.04
+    runs-on: ubuntu-24.04
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v7.0.1
@@ -62,7 +68,7 @@ jobs:
         run: |
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends flatpak dbus-daemon
+          sudo apt-get install -y --no-install-recommends flatpak dbus-daemon xvfb xdotool imagemagick
           export XDG_RUNTIME_DIR="$RUNNER_TEMP/runtime"
           mkdir -m 700 -p "$XDG_RUNTIME_DIR"
           dbus-daemon --session --fork --address="unix:path=$XDG_RUNTIME_DIR/bus"
@@ -79,6 +85,17 @@ jobs:
           mv desktop/linux/build/flatpak/*.flatpak desktop/dist/GetItDone-linux-x64.flatpak
       - uses: actions/upload-artifact@v7.0.2
         with: { name: linux, path: desktop/dist/GetItDone-linux-x64.flatpak }
+      - run: npm ci --omit=dev
+      - name: Send the screen as proof
+        timeout-minutes: 5
+        env: { GDK_BACKEND: x11, GSK_RENDERER: cairo }
+        run: |
+          flatpak install --user --noninteractive desktop/dist/GetItDone-linux-x64.flatpak
+          export GETITDONE_FOLDER="$HOME/.var/app/app.getitdone.desktop/data/getitdone"
+          xvfb-run -s "-screen 0 1280x1000x24" node desktop/test/smoke.js app flatpak run --env=GDK_BACKEND=x11 --env=GSK_RENDERER=cairo app.getitdone.desktop
+      - if: always()
+        uses: actions/upload-artifact@v7.0.2
+        with: { name: "looks-linux", path: desktop/dist/smoke, if-no-files-found: ignore }
 
   windows:
     runs-on: windows-latest
@@ -96,6 +113,8 @@ jobs:
       - name: Build
         working-directory: desktop/windows
         run: |
+          npx react-native autolink-windows --sln 'windows\GetItDone.sln' --proj 'windows\GetItDone\GetItDone.vcxproj'
+          git diff --stat --ignore-cr-at-eol .
           version=$(node -p "require('../package.json').version")
           msbuild.exe windows/GetItDone.sln -restore -m -v:minimal -bl:build.binlog -p:Configuration=Release -p:Platform=x64 -p:AppVersion=$version
       - name: Installer
@@ -105,6 +124,16 @@ jobs:
           MSYS2_ARG_CONV_EXCL='*' "/c/Program Files (x86)/Inno Setup 6/ISCC.exe" /DVersion=$version /Qp installer.iss
       - uses: actions/upload-artifact@v7.0.2
         with: { name: windows, path: desktop/windows/dist/GetItDone-windows-x64.exe }
+      - run: npm ci --omit=dev
+      - name: Send the screen as proof
+        timeout-minutes: 5
+        run: |
+          MSYS2_ARG_CONV_EXCL='*' desktop/windows/dist/GetItDone-windows-x64.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /TASKS=
+          sleep 5; taskkill //f //im GetItDone.exe || true
+          node desktop/test/smoke.js app "$LOCALAPPDATA/Programs/GetItDone/GetItDone.exe"
+      - if: always()
+        uses: actions/upload-artifact@v7.0.2
+        with: { name: "looks-windows", path: desktop/dist/smoke, if-no-files-found: ignore }
       - if: failure()
         uses: actions/upload-artifact@v7.0.2
         with: { name: windows-log, path: desktop/windows/build.binlog, if-no-files-found: ignore }
@@ -139,3 +168,18 @@ jobs:
         working-directory: desktop/macos
       - uses: actions/upload-artifact@v7.0.2
         with: { name: mac, path: desktop/dist/GetItDone-mac.zip }
+      - run: npm ci --omit=dev
+      - name: Send the screen as proof
+        timeout-minutes: 5
+        run: |
+          mkdir -p desktop/dist/try && ditto -x -k desktop/dist/GetItDone-mac.zip desktop/dist/try
+          swiftc desktop/test/drive.swift -o desktop/dist/drive
+          # What a person allows in System Settings
+          allow() { sudo sqlite3 "/Library/Application Support/com.apple.TCC/TCC.db" "INSERT OR REPLACE INTO access (service, client, client_type, auth_value, auth_reason, auth_version, indirect_object_identifier, flags) VALUES ('$1', '$2', $3, 2, 4, 1, 'UNUSED', 0)"; }
+          allow kTCCServiceScreenCapture app.getitdone.desktop 0
+          allow kTCCServiceAccessibility "$PWD/desktop/dist/drive" 1
+          allow kTCCServicePostEvent "$PWD/desktop/dist/drive" 1
+          node desktop/test/smoke.js app desktop/dist/try/GetItDone.app/Contents/MacOS/GetItDone
+      - if: always()
+        uses: actions/upload-artifact@v7.0.2
+        with: { name: "looks-mac", path: desktop/dist/smoke, if-no-files-found: ignore }
