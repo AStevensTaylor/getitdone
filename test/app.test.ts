@@ -437,6 +437,63 @@ test("new tasks can be locked from the start, and take photos from the app's cam
   assert.equal((await call("POST", `/api/${path}`, JPEG, await sign(path, "camera", JPEG))).status, 200);
 });
 
+test("a reason for putting a task off is kept without the task, and never stops it", async (t) => {
+  const { call } = await app(t);
+  const due = new Date(Date.now() + HOUR).toISOString(), until = (h: number) => new Date(Date.parse(due) + h * HOUR).toISOString();
+  const { id } = (await call("POST", "/api/tasks", input({ due }))).data.open[0];
+  const review = async () => (await call("GET", "/api/review?timeZone=Europe/London")).data;
+  assert.equal((await call("POST", `/api/tasks/${id}/snooze`, { until: until(1) })).status, 200);
+  assert.equal((await call("POST", `/api/tasks/${id}/snooze`, { until: until(2), reason: "from a newer app" })).status, 200);
+  assert.deepEqual((await review()).reasons, []);
+  assert.equal((await call("POST", `/api/tasks/${id}/snooze`, { until: until(3), reason: "too_big" })).status, 200);
+  const before = await review();
+  assert.deepEqual(before.putOff.map((p: any) => [p.title, p.snoozed, p.reason]), [["Clean the kitchen", 3, "too_big"]]);
+  assert.match(before.suggestion, /^Break "Clean the kitchen" down/);
+  await call("DELETE", `/api/tasks/${id}`);
+  const after = await review();
+  assert.deepEqual(after.putOff, []);
+  assert.deepEqual(after.reasons, [{ reason: "too_big", count: 1 }]);
+  assert.ok(!JSON.stringify(after).includes("kitchen"));
+  assert.equal((await call("GET", "/api/review?timeZone=Nowhere/Here")).status, 400);
+});
+
+test("a review is about the person's own tasks and reasons", async (t) => {
+  const a = await app(t, "tailscale");
+  const alice = as(a, "alice@example.com", "Alice"), bob = as(a, "bob@example.com", "Bob");
+  const bobId = (await bob("GET", "/api/tasks")).data.me;
+  const due = new Date(Date.now() + HOUR).toISOString();
+  const { id } = (await alice("POST", "/api/tasks", input({ due, ownerId: bobId, title: "Wash the car" }))).data.given[0];
+  await alice("POST", `/api/tasks/${id}/snooze`, { until: new Date(Date.now() + 2 * HOUR).toISOString(), reason: "waiting" });
+  const mine = (await bob("GET", "/api/review?timeZone=UTC")).data;
+  assert.deepEqual([mine.putOff.length, mine.putOff[0].reason, mine.reasons], [1, null, []]);
+  const hers = (await alice("GET", "/api/review?timeZone=UTC")).data;
+  assert.deepEqual([hers.putOff, hers.reasons], [[], [{ reason: "waiting", count: 1 }]]);
+  await bob("POST", `/api/tasks/${id}/done`);
+  assert.deepEqual((await bob("GET", "/api/review?timeZone=UTC")).data.done, { count: 1, titles: [{ title: "Wash the car", count: 1 }] });
+  assert.equal((await alice("GET", "/api/review?timeZone=UTC")).data.done.count, 0);
+});
+
+test("locking a task later has it keep reminding, when that's what the setting says", async (t) => {
+  const { call } = await app(t);
+  const lock = async (persist: string) => {
+    await call("PUT", "/api/settings", { persist });
+    const { data } = await call("POST", "/api/tasks", input({ title: persist }));
+    const { id, persistent } = data.open.find((x: any) => x.title === persist);
+    assert.equal(persistent, persist === "all");
+    return (await call("POST", `/api/tasks/${id}/lock`)).data.open.find((x: any) => x.id === id).persistent;
+  };
+  assert.equal(await lock("none"), false);
+  assert.equal(await lock("locked"), true);
+});
+
+test("the server learns where people are from their devices", async (t) => {
+  const { call, store } = await app(t);
+  const { me } = (await call("GET", "/api/tasks", undefined, { "x-time-zone": "Asia/Kolkata" })).data;
+  assert.equal(store.timeZone(me), "Asia/Kolkata");
+  await call("GET", "/api/tasks", undefined, { "x-time-zone": "Nowhere/Here" });
+  assert.equal(store.timeZone(me), "Asia/Kolkata");
+});
+
 // ---- Being somewhere ----
 
 test("checking in finishes a task only when it's close enough, and keeps no coordinates", async (t) => {

@@ -83,6 +83,7 @@
       <label>Accountability partner <select name="partnerId"></select></label>
       <p class="soft">Once it's locked, they're told if it's missed, and have to agree before it can be unlocked. They don't see notes, photos, steps or places.</p>
     </div>
+    <label class="choice" id="persistent"><input type="checkbox" name="persistent"> <span>Keep reminding me until it's done</span></label>
     <label>How big is it?
       <select name="size">
         <option value="tiny">Tiny, under 5 minutes: 10 points</option>
@@ -181,6 +182,22 @@
   <div class="ends soft"><span></span><span>Today</span></div>
   <details><summary>Show as a table</summary><table><thead><tr><th>Day</th><th>Done</th><th>Points</th></tr></thead><tbody></tbody></table></details>
   <p class="soft">Proving a task with a photo or by being there is worth half as much again. After its first due time, a task is worth half.</p>
+  <div class="actions"><button type="button" id="open-review">Weekly review</button><button type="button" class="cancel">Close</button></div>
+</dialog>
+
+<dialog id="review" aria-labelledby="review-title">
+  <h2 id="review-title">Weekly review</h2>
+  <p class="since soft"></p>
+  <h3>One thing to try</h3>
+  <p class="suggestion"></p>
+  <h3>Done</h3>
+  <ul class="done"></ul>
+  <h3>Missed</h3>
+  <ul class="missed"></ul>
+  <h3>Put off most</h3>
+  <ul class="put-off"></ul>
+  <h3>What was in the way, last 30 days</h3>
+  <ul class="why"></ul>
   <div class="actions"><button type="button" class="cancel">Close</button></div>
 </dialog>
 
@@ -234,7 +251,8 @@
 </dialog>
 
 <dialog id="snooze" aria-labelledby="snooze-title">
-  <h2 id="snooze-title">Put it off until</h2>
+  <h2 id="snooze-title" tabindex="-1">Put it off until</h2>
+  <p class="soft" hidden></p>
   <div class="choices"></div>
   <div class="actions"><button type="button" class="cancel">Cancel</button></div>
 </dialog>
@@ -261,6 +279,13 @@
           <option value="72">By up to 3 days</option>
           <option value="168">By up to 1 week</option>
           <option value="">As long as I like</option>
+        </select>
+      </label>
+      <label>Keep reminding me until it's done
+        <select name="persist">
+          <option value="none">Only when I say so</option>
+          <option value="locked">For locked tasks</option>
+          <option value="all">For every task</option>
         </select>
       </label>
       <label>Photo checks
@@ -305,6 +330,7 @@
         <option value="1440">1 day before</option>
       </select>
     </label>
+    <label class="choice"><input type="checkbox" name="weeklyReview"> <span>Tell me on Sunday evening when my weekly review is ready</span></label>
     <p class="error" role="alert"></p>
     <div class="actions">
       <button type="button" class="cancel">Cancel</button>

@@ -22,6 +22,8 @@ in
         ../public
         ../assets
         ../test
+        # A test compares it with the server's
+        ../mobile/src/nag.ts
       ];
     };
 

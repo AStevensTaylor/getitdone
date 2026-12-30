@@ -12,6 +12,8 @@ import { OthersTurnCard, PartnerCard } from "./People";
 import { Now } from "./Now";
 import { Progress } from "./Progress";
 import { Rewards } from "./Rewards";
+import { onReviewTapped } from "./reminders";
+import { Review } from "./Review";
 import { Settings } from "./Settings";
 import { Button, Field, Root, s, T, useTheme } from "./ui";
 import { startOfDay } from "./when";
@@ -62,7 +64,7 @@ type ViewRef = ComponentRef<typeof View>;
 function Home({ onServer }: { onServer: () => void }) {
   const c = useTheme();
   const { view, state, waiting, offline, problems, error } = useData();
-  const [page, setPage] = useState<"settings" | "progress" | "rewards" | "add" | "now" | "calendar" | null>(null);
+  const [page, setPage] = useState<"settings" | "progress" | "rewards" | "review" | "add" | "now" | "calendar" | null>(null);
   const [editing, setEditing] = useState<Task | null>(null);
   const [copying, setCopying] = useState<Task | null>(null);
   const [shot, setShot] = useState<{ task: Task; slot: string; title: string } | null>(null);
@@ -98,6 +100,8 @@ function Home({ onServer }: { onServer: () => void }) {
     }, pause);
     return () => clearInterval(timer);
   }, [pause]);
+
+  useEffect(() => onReviewTapped(() => setPage("review")), []);
 
   const actions = useMemo<Actions>(() => ({ edit: setEditing, duplicate: setCopying, take: (task, slot, title) => setShot({ task, slot, title }) }), []);
   const { open, given, closed, counting = [], turns = [] } = view!;
@@ -166,7 +170,8 @@ function Home({ onServer }: { onServer: () => void }) {
         </View>
       </ScrollView>
       {page === "settings" && <Settings onClose={() => setPage(null)} onServer={onServer} />}
-      {page === "progress" && <Progress onClose={() => setPage(null)} />}
+      {page === "progress" && <Progress onClose={() => setPage(null)} onReview={() => setPage("review")} />}
+      {page === "review" && <Review onClose={() => setPage(null)} />}
       {page === "rewards" && <Rewards onClose={() => setPage(null)} />}
       {page === "now" && <Now onClose={() => setPage(null)} onShow={show} />}
       {page === "calendar" && <Calendar onClose={() => setPage(null)} onShow={show} />}

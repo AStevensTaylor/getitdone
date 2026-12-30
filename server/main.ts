@@ -46,6 +46,7 @@ const server = createApp({ store, checker, vision, notifier, push, maps, auth, a
 const tick = () => {
   store.sweep();
   void notifier.due();
+  void notifier.review();
   void checker.run();
 };
 tick();

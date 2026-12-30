@@ -16,6 +16,7 @@ import { MapUnavailable, type Maps } from "./map.ts";
 import { CheckInBody, metresBetween, notThere, PlaceBody, type Place } from "./place.ts";
 import { forPartner, forTurn, nextTurn, peopleFor, PeopleProblem } from "./people.ts";
 import { NowBody, whatNow } from "./now.ts";
+import { ReasonField } from "./review.ts";
 import { isTimeZone, REPEATS } from "./schedule.ts";
 import { SIZES } from "./stats.ts";
 import { Settings } from "./settings.ts";
@@ -71,7 +72,7 @@ const PlanBody = z
     busy: Busy,
   })
   .refine((p) => p.description || p.photo, "What needs doing?");
-const SnoozeBody = z.object({ until: z.iso.datetime({ offset: true }).transform((d) => new Date(d).toISOString()) });
+const SnoozeBody = z.object({ until: z.iso.datetime({ offset: true }).transform((d) => new Date(d).toISOString()), reason: ReasonField });
 /** Names the request it answers, as that may have been withdrawn and made anew while the partner was offline. */
 const AnswerBody = z.object({ asked: z.string() });
 const TickBody = z.object({ done: z.boolean() });
@@ -85,6 +86,8 @@ const ROOT = join(import.meta.dirname, "..");
 const FILES: Record<string, [path: string, type: string]> = {
   "/": ["public/index.html", "text/html; charset=utf-8"],
   "/app.js": ["public/app.js", "text/javascript; charset=utf-8"],
+  "/snooze.js": ["public/snooze.js", "text/javascript; charset=utf-8"],
+  "/review.js": ["public/review.js", "text/javascript; charset=utf-8"],
   "/style.css": ["public/style.css", "text/css; charset=utf-8"],
   "/manifest.webmanifest": ["public/manifest.webmanifest", "application/manifest+json"],
   "/choose.js": ["public/choose.js", "text/javascript; charset=utf-8"],
@@ -356,6 +359,9 @@ export function createApp({ store, checker, vision, notifier, push, maps, auth, 
     const by = req.headers["x-me"];
     if (by !== undefined && by !== me.id) throw new HttpError(401, "This change is from someone else.");
 
+    const zone = req.headers["x-time-zone"];
+    if (isTimeZone(zone)) store.setTimeZone(me.id, zone);
+
     // A device that never heard back sends the same change again
     const op = typeof req.headers["x-op"] === "string" && req.headers["x-op"].length <= 64 ? req.headers["x-op"] : null;
     if (op !== null && store.hasOp(op, me.id)) return json(res, 200, list(me));
@@ -387,6 +393,8 @@ export function createApp({ store, checker, vision, notifier, push, maps, auth, 
       case "POST tasks": {
         const input = await readJson(req, TaskBody);
         checkPeople(input);
+        // An app from before it sent this with everything
+        if (!zone) store.setTimeZone(me.id, input.timeZone);
         commit(() => {
           if (input.id && store.get(input.id)) throw new HttpError(409, "That task has been added already.");
           void notifier.given(store.add({ ...input, ...peopleFor(input, me.id, null, store.settings(me.id).partnerId), place: findPlace(me, input) }, me.id));
@@ -434,8 +442,10 @@ export function createApp({ store, checker, vision, notifier, push, maps, auth, 
           if (task.creatorId !== me.id) throw new HttpError(403, "Only the person who gave this task can do that.");
           // Locking again takes back a request to unlock. Asking to unlock again doesn't start the wait over. The wait
           // runs from now, not from `at`, which a changed clock could put in the past.
-          if (action === "lock") store.lock(task.id);
-          else if (task.locked && task.partnerId) {
+          if (action === "lock") {
+            store.lock(task.id);
+            if (!task.locked && store.settings(me.id).persist === "locked") store.setExtras(task.id, { persistent: true });
+          } else if (task.locked && task.partnerId) {
             // It's up to the partner, however long they take. Asking again doesn't send it again
             if (task.unlockAsked) return;
             store.askUnlock(task.id);
@@ -468,7 +478,7 @@ export function createApp({ store, checker, vision, notifier, push, maps, auth, 
         break;
       }
       case "POST tasks/:id/snooze": {
-        const { until } = await readJson(req, SnoozeBody);
+        const { until, reason } = await readJson(req, SnoozeBody);
         commit(() => {
           const task = openTask(me, id!, at);
           checkUnlocked(task);
@@ -478,7 +488,7 @@ export function createApp({ store, checker, vision, notifier, push, maps, auth, 
           checkDue(task, until);
           const latest = store.latestDue(task);
           if (latest && until > latest) throw new HttpError(409, "That's past the next time it's due. Skip it instead.");
-          store.snooze(task.id, until);
+          store.snooze(task.id, until, me.id, reason, at);
         });
         break;
       }
@@ -688,6 +698,11 @@ export function createApp({ store, checker, vision, notifier, push, maps, auth, 
           if (p.giverId) void notifier.reward(p.giverId, me.id, p, "returned this, so there's nothing to give.");
         });
         break;
+      }
+      case "GET review": {
+        const timeZone = new URL(req.url!, "http://localhost").searchParams.get("timeZone");
+        if (!isTimeZone(timeZone)) throw new HttpError(400, "Unknown time zone");
+        return json(res, 200, store.review(me.id, timeZone));
       }
       case "GET push":
         return json(res, 200, { publicKey: push.publicKey });

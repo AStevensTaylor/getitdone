@@ -9,6 +9,7 @@ import { useSyncExternalStore } from "react";
 import DeviceKey from "../modules/device-key";
 import { withChanges, type Op, type Problem, type Source, type State, type Task } from "./model";
 import { remind } from "./reminders";
+import { timeZone } from "./when";
 
 const load = <T>(key: string, fallback: T): T => {
   const text = kv.getItemSync(key);
@@ -66,7 +67,7 @@ export async function api<T>(method: string, path: string, body?: unknown, heade
   try {
     res = await fetch(`${now.server}/api/${path}`, {
       method,
-      headers: { "x-getitdone": "1", ...(body === undefined ? {} : { "content-type": "application/json" }), ...headers },
+      headers: { "x-getitdone": "1", "x-time-zone": timeZone(), ...(body === undefined ? {} : { "content-type": "application/json" }), ...headers },
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
       signal: stop.signal,
     });

@@ -6,6 +6,8 @@ import { setUpRewards } from "./rewards.js";
 import { applyPartner, peopleCards, peopleFields, turnText } from "/people.js";
 import { setUpCalendar } from "/calendar.js";
 import { setUpNow } from "/now.js";
+import { showReview } from "./review.js";
+import { putOff } from "./snooze.js";
 
 const $ = (/** @type {string} */ s, root = document) => /** @type {any} */ (root.querySelector(s));
 
@@ -30,13 +32,16 @@ const busy = new Map();
 const errors = new Map();
 let pollTimer = 0;
 
+/** Sent along so that the server knows when it's night here, and Sunday evening. */
+const timeZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone;
+
 /** Ask the server something directly. Only for what can't wait in the queue. */
 async function api(method, path, body) {
   let res;
   try {
     res = await fetch(`/api/${path}`, {
       method,
-      headers: { ...(method === "GET" ? {} : { "x-getitdone": "1" }), ...(body ? { "content-type": "application/json" } : {}) },
+      headers: { "x-time-zone": timeZone(), ...(method === "GET" ? {} : { "x-getitdone": "1" }), ...(body ? { "content-type": "application/json" } : {}) },
       body: body && JSON.stringify(body),
       // Only the model is slow
       signal: AbortSignal.timeout(method === "POST" && (path === "plan" || path === "suggest" || path.endsWith("breakdown")) ? 180_000 : path === "now" ? 25_000 : Outbox.ANSWER_MS),
@@ -146,6 +151,9 @@ function current() {
 const placeOf = (view, task, id) => (task?.place?.id === id ? task.place : (view.places?.find((p) => p.id === id) ?? null));
 const rules = (s) => ({ locked: s?.lockNew ?? false, maxSnooze: s?.maxSnooze ?? null, strictness: s?.strictness ?? "normal", cameraOnly: s?.cameraOnly ?? false });
 
+/** Whether a new task keeps reminding, when nobody said. */
+const persistNew = (s) => s?.persist === "all" || (s?.persist === "locked" && s.lockNew);
+
 /** What only some tasks have. See server/extras.ts. */
 const NO_EXTRAS = { persistent: false, partnerId: null, rotation: [], goal: null, minutes: null, tag: null, evidence: null };
 
@@ -182,9 +190,9 @@ function apply(view, op) {
   else if (step) step.done = op.body.done;
   else if (action === "done" || action === "checkin") close("done");
   else if (action === "skip") close("skipped");
-  else if (action === "snooze") task.due = op.body.until;
+  else if (action === "snooze") Object.assign(task, { due: op.body.until, snoozed: (task.snoozed ?? 0) + 1 });
   else if (action === "handback") leave();
-  else if (action === "lock") Object.assign(task, { locked: true, unlockAt: null, unlockAsked: null });
+  else if (action === "lock") Object.assign(task, { persistent: task.persistent || (!task.locked && view.settings?.persist === "locked"), locked: true, unlockAt: null, unlockAsked: null });
   else if (action === "unlock" && task.partnerId) task.unlockAsked ??= new Date(op.at).toISOString();
   else if (action === "unlock" && !task.unlockAt) Object.assign(task, { unlockAt: new Date(op.at + 24 * 3_600_000).toISOString(), unlockUnsent: true });
 }
@@ -381,6 +389,8 @@ async function during(task, message, work) {
   render();
 }
 
+const canBreakDown = (task) => isMine(task) && !busy.has(task.id) && !tooEarly(task) && !((task.locked || !isManaged(task)) && task.steps.some((s) => !s.done)) && (!task.after || task.after.check?.verdict === "fail");
+
 function card(task) {
   const mine = isMine(task);
   const fixed = task.locked || !isManaged(task);
@@ -407,10 +417,9 @@ function card(task) {
       buttons.push(button("Check again", () => change(task, "POST", `tasks/${task.id}/recheck`)));
     }
   }
-  if (mine && !busy.has(task.id) && !early && !(fixed && task.steps.some((s) => !s.done)) && (!task.after || task.after.check?.verdict === "fail")) buttons.push(button(task.steps.length ? "Redo steps" : "Break it down", () => breakDown(task)));
+  if (canBreakDown(task)) buttons.push(button(task.steps.length ? "Redo steps" : "Break it down", () => breakDown(task)));
   const more = [];
-  if (mine && !isManaged(task) && task.rotation?.length) more.push(button("Stop taking turns", () => confirm(`Stop taking turns at "${task.title}"? It goes to the next person.`) && change(task, "POST", `tasks/${task.id}/handback`), "quiet"));
-  else if (mine && !isManaged(task)) more.push(button("Hand back", () => confirm(`Hand "${task.title}" back to ${person(task.creatorId)}?`) && change(task, "POST", `tasks/${task.id}/handback`), "quiet"));
+  if (mine && !isManaged(task)) more.push(button(task.rotation?.length ? "Stop taking turns" : "Hand back", () => handBack(task), "quiet"));
   if (isManaged(task)) {
     const partner = task.partnerId && person(task.partnerId);
     if (partner && task.locked) more.push(task.unlockAsked
@@ -469,19 +478,20 @@ function snoozes(task) {
   if (limit < Infinity && limit > later.getTime() + 60_000 && !times.some((t) => t.getTime() === limit)) times.push(new Date(limit));
   return times;
 }
-const snoozer = $("#snooze");
 function snooze(task) {
-  $(".choices", snoozer).replaceChildren(...snoozes(task).map((t) => el("button", {
-    type: "button",
-    textContent: when(t.toISOString()),
-    onclick: () => {
-      snoozer.close();
-      void change(task, "POST", `tasks/${task.id}/snooze`, { until: t.toISOString() });
+  const free = isManaged(task) && !task.locked;
+  putOff(
+    task,
+    snoozes(task).map((t) => ({ label: when(t.toISOString()), until: t.toISOString() })),
+    {
+      ...(canBreakDown(task) && !offline ? { breakDown: () => void breakDown(task) } : {}),
+      ...(free ? { smaller: () => edit(task), drop: () => remove(task) } : {}),
+      ...(isMine(task) && !isManaged(task) && !task.rotation?.length ? { handBack: () => handBack(task) } : {}),
     },
-  })));
-  snoozer.showModal();
+    (until, reason) => void change(task, "POST", `tasks/${task.id}/snooze`, { until, reason }),
+  );
 }
-$(".cancel", snoozer).onclick = () => snoozer.close();
+const handBack = (task) => confirm(task.rotation?.length ? `Stop taking turns at "${task.title}"? It goes to the next person.` : `Hand "${task.title}" back to ${person(task.creatorId)}?`) && change(task, "POST", `tasks/${task.id}/handback`);
 
 /** Whether deleting a task deletes photos too. */
 const hasPhotos = (task) => Boolean(task.before || task.after || task.steps.some((s) => s.photo));
@@ -716,6 +726,7 @@ function edit(original, copy = null) {
     field("repeat").value = task.repeat ?? "";
     field("due").value = task.due ? localValue(new Date(task.due)) : "";
   }
+  field("persistent").checked = task ? task.persistent : persistNew(state.settings);
   const people = state.people.filter((p) => p.id !== state.me);
   field("ownerId").replaceChildren(new Option("Me", state.me), ...people.map((p) => new Option(p.name, p.id)));
   field("ownerId").value = task?.ownerId ?? state.me;
@@ -842,6 +853,7 @@ form.onsubmit = async (event) => {
     due: untouched ? editing.due : dueField ? new Date(dueField).toISOString() : null,
     repeat,
     size: field("size").value,
+    persistent: field("persistent").checked,
     proof: field("proof").value,
     standard: field("standard").value.trim(),
     placeId: field("proof").value === "place" ? field("placeId").value : null,
@@ -911,6 +923,8 @@ settingsForm.onsubmit = async (event) => {
       detail: setting("detail").value,
       photos: setting("photos").value,
       remindBefore: Number(setting("remindBefore").value),
+      persist: setting("persist").value,
+      weeklyReview: setting("weeklyReview").checked,
     });
     $("#settings").close();
     void sync();
@@ -967,6 +981,18 @@ $("#open-stats").onclick = async () => {
     banner(e.offline ? "Progress needs a connection." : e.message);
   }
 };
+$("#open-review").onclick = () => {
+  $("#stats").close();
+  void openReview();
+};
+async function openReview() {
+  try {
+    const r = await api("GET", `review?timeZone=${encodeURIComponent(timeZone())}`);
+    if (!$("#review").open) showReview(r);
+  } catch (e) {
+    banner(e.offline ? "The weekly review needs a connection." : e.message);
+  }
+}
 function showStats(s) {
   const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
   const number = (value, label) => el("div", {}, el("b", { textContent: value }), el("span", { textContent: label }));
@@ -1170,9 +1196,14 @@ window.addEventListener("offline", () => void sync());
 document.addEventListener("visibilitychange", () => {
   if (!document.hidden) void sync();
 });
-navigator.serviceWorker?.addEventListener("message", () => void sync());
+navigator.serviceWorker?.addEventListener("message", (event) => void (event.data === "review" ? openReview() : sync()));
 navigator.serviceWorker?.register("/sw.js").then(showReminders, (e) => console.error("No offline use:", e));
 
 await load();
 render();
 void sync();
+// Opened from the notification about it
+if (location.hash === "#review") {
+  history.replaceState(null, "", "/");
+  void openReview();
+}

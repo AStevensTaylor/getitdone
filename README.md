@@ -19,6 +19,7 @@ A to-do list that checks your work. One small server holds your tasks and photos
 - **What should I do now?** Say how long you've got and how you feel, and it picks one task and a first step.
 - **Works offline**: carry on without a connection, photos included. Changes go out when you're back.
 - **Rewards**: spend the points you've earned on treats you set yourself, or offer some to others.
+- **Hard to keep putting off**: tasks can keep reminding you until they're done, putting one off again asks what's in the way, and a weekly review shows what's stuck.
 - **Reminders**: a notification when something is due, when you're given a task, or when a slow photo check finishes.
 
 ## Run it
@@ -153,6 +154,14 @@ Buying and returning need a connection.
 The calendar shows four weeks, a week at a time, with the coming runs of repeating tasks.
 
 The Android app can show the phone's own calendar there too. It asks when you turn that on, and only reads. New tasks are then planned around it: when you give a day but no time, the due time is moved out of anything you're busy with. A time you give always stands. For this, the app sends the server when you're busy in the next 14 days, only as starts and ends and only while planning, and the server doesn't keep them. All-day events and those marked as free don't count. Android doesn't say which invitations you've declined, so those do.
+
+## Putting things off
+
+A task with "Keep reminding me until it's done" reminds you 3 hours and 1 hour before it's due, when it's due, every 15 minutes for the next hour, and then every hour for two days. It's quiet from 22:00 to 08:00 where you are, except within an hour of a task that's due in those hours. A photo that's waiting for its check pauses it. By default it's on for locked tasks only; you can change that in Settings.
+
+When a task has been put off twice, the next time asks what's in the way and offers something that fits: breaking it down, making it smaller or dropping it. You can always put it off anyway. The server keeps your reasons after the task is deleted, but not what the task was.
+
+The weekly review, under Progress, shows the last seven days, what you put off most and why, and one thing to try. It's worked out by simple rules, not by the model. A notification on Sunday at 18:00 says it's ready, unless you turn that off.
 
 ## Checking in at a place
 

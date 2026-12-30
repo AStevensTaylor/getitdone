@@ -4,6 +4,7 @@ import { api, change, isManaged, isMine, personName, setState, snapshot, sync } 
 import { position } from "./location";
 import { photoProof, snoozes, type Photo, type State, type Step, type Task } from "./model";
 import { PeopleLines } from "./People";
+import { Snooze } from "./Snooze";
 import { Button, Page, s, T, Tick, useTheme } from "./ui";
 import { when } from "./when";
 
@@ -122,6 +123,11 @@ export function Card({ task, actions }: { task: Task; actions: Actions }) {
   };
   const remove = () => confirm(`Delete "${task.title}"?`, open && task.repeat ? "It will stop repeating." : "Its photos are deleted too.", "Delete", () => change(task, "DELETE", `tasks/${task.id}`));
 
+  const inTurns = task.rotation?.length > 0;
+  const handBack = () => inTurns
+    ? confirm("Stop taking turns?", `"${task.title}" goes to the next person.`, "Stop", () => post("handback"))
+    : confirm("Hand it back?", `"${task.title}" goes back to ${personName(task.creatorId)}.`, "Hand back", () => post("handback"));
+
   const needsStepPhoto = task.steps.some((x) => x.needsPhoto && !x.done && (!x.photo || x.photo.check !== null));
   const needsBefore = task.proof === "before_after" && !task.after && (!task.before || task.before.check?.verdict === "fail");
   const main = () => {
@@ -181,8 +187,7 @@ export function Card({ task, actions }: { task: Task; actions: Actions }) {
             {canBreakDown && <Button label={task.steps.length ? "Redo steps" : "Break it down"} onPress={breakDown} />}
           </View>
           <View style={[s.row, { justifyContent: "flex-end", gap: 0 }]}>
-            {mine && !managed && task.rotation?.length > 0 && <Button kind="quiet" label="Stop taking turns" onPress={() => confirm("Stop taking turns?", `"${task.title}" goes to the next person.`, "Stop", () => post("handback"))} />}
-            {mine && !managed && !task.rotation?.length && <Button kind="quiet" label="Hand back" onPress={() => confirm("Hand it back?", `"${task.title}" goes back to ${personName(task.creatorId)}.`, "Hand back", () => post("handback"))} />}
+            {mine && !managed && <Button kind="quiet" label={inTurns ? "Stop taking turns" : "Hand back"} onPress={handBack} />}
             {managed && !task.locked && <Button kind="quiet" label="Lock" onPress={() => confirm(`Lock "${task.title}"?`, `You won't be able to change, skip, put off or delete it until it's done. ${partner ? `Only ${partner} can agree to unlock it.` : "Unlocking takes 24 hours."}`, "Lock", () => post("lock"))} />}
             {managed && task.locked && partner && (task.unlockAsked ? <Button kind="quiet" label="Withdraw request" onPress={() => post("lock")} /> : <Button kind="quiet" label="Ask to unlock" onPress={() => confirm("Ask to unlock?", `${partner} has to agree. Until then the task stays as it is.`, "Ask", () => post("unlock"))} />)}
             {managed && task.locked && !partner && (task.unlockAt ? <Button kind="quiet" label="Keep locked" onPress={() => post("lock")} /> : <Button kind="quiet" label="Unlock" onPress={() => confirm("Start unlocking?", "It takes 24 hours. Until then the task stays as it is.", "Start", () => post("unlock"))} />)}
@@ -200,12 +205,17 @@ export function Card({ task, actions }: { task: Task; actions: Actions }) {
         </View>
       )}
       {snoozing && (
-        <Page title="Put it off until" onClose={() => setSnoozing(false)}>
-          <View style={{ gap: 10 }}>
-            {later.map((t) => <Button key={t.getTime()} label={when(t)} onPress={() => { setSnoozing(false); post("snooze", { until: t.toISOString() }); }} />)}
-            {task.firstDue && <T kind="soft">Done after its first due time, a task is worth half its points.</T>}
-          </View>
-        </Page>
+        <Snooze
+          task={task}
+          times={later}
+          can={{
+            ...(canBreakDown && !snapshot().offline ? { breakDown } : {}),
+            ...(fixed ? {} : { smaller: () => actions.edit(task), drop: remove }),
+            ...(mine && !managed && !inTurns ? { handBack } : {}),
+          }}
+          onPick={(until, reason) => post("snooze", { until: until.toISOString(), reason })}
+          onClose={() => setSnoozing(false)}
+        />
       )}
     </View>
   );
