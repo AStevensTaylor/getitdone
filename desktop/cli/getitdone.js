@@ -169,7 +169,7 @@ function showTask(/** @type {any} */ t) {
   if (t.cameraOnly) print("Only takes photos taken in the app, so not from here.");
   if (t.proof === "before_after") print(`Before: ${photoLine(t.before)}`);
   if (isPhotoProof(t)) print(`${t.proof === "photo" ? "Photo" : "After"}: ${photoLine(t.after)}`);
-  if (t.locked) print("Locked: it can only be done.");
+  if (t.locked) print(`Locked: it can only be done${t.due && t.maxSnooze ? ", or put off as far as its limit" : ""}.`);
   t.steps.forEach((/** @type {any} */ s, /** @type {number} */ i) => print(`  ${i + 1}. [${s.done ? "x" : " "}] ${s.title}${s.needsPhoto ? ` (photo${"photo" in s ? `: ${photoLine(s.photo)}` : ""})` : ""}`));
 }
 

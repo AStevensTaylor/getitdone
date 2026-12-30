@@ -453,9 +453,9 @@ function card(task) {
       ? button("Withdraw request", () => change(task, "POST", `tasks/${task.id}/lock`), "quiet")
       : button("Ask to unlock", () => confirm(`${partner} has to agree to unlock this. Until then the task stays as it is. Ask now?`) && change(task, "POST", `tasks/${task.id}/unlock`), "quiet"));
     else if (task.locked && !task.unlockAt) more.push(button("Unlock", () => confirm("Unlocking takes 24 hours. Until then the task stays as it is. Start now?") && change(task, "POST", `tasks/${task.id}/unlock`), "quiet"));
-    else more.push(button(task.locked ? "Keep locked" : "Lock", () => (task.locked || confirm(`Lock "${task.title}"? You won't be able to change, skip or delete it until it's done. ${partner ? `Only ${partner} can agree to unlock it.` : "Unlocking takes 24 hours."}`)) && change(task, "POST", `tasks/${task.id}/lock`), "quiet"));
+    else more.push(button(task.locked ? "Keep locked" : "Lock", () => (task.locked || confirm(`Lock "${task.title}"? You won't be able to ${lockStops(task)} it until it's done. ${partner ? `Only ${partner} can agree to unlock it.` : "Unlocking takes 24 hours."}`)) && change(task, "POST", `tasks/${task.id}/lock`), "quiet"));
   }
-  if (task.due && !task.locked && (isManaged(task) || task.maxSnooze !== null) && snoozes(task).length) more.push(button("Snooze", () => snooze(task), "quiet"));
+  if (task.due && (!fixed || task.maxSnooze !== null) && snoozes(task).length) more.push(button("Snooze", () => snooze(task), "quiet"));
   if (task.repeat && !task.locked) more.push(button("Skip", () => confirm(`Skip "${task.title}" this time?`) && change(task, "POST", `tasks/${task.id}/skip`), "quiet"));
   if (!fixed) more.push(button("Edit", () => edit(task), "quiet"));
   more.push(button("Duplicate", () => duplicate(task), "quiet"));
@@ -494,6 +494,9 @@ function closedRow(task, open) {
   row.dataset.id = task.id;
   return row;
 }
+
+/** What can't be done to a task once it's locked. One with a limit can still be put off that far. */
+const lockStops = (task) => (task.due && !task.maxSnooze ? "change, skip, put off or delete" : "change, skip or delete");
 
 /** The times a task can be put off to. */
 function snoozes(task) {

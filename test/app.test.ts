@@ -414,6 +414,25 @@ test("a task keeps the rules it was added with, so loosening the settings is no 
   assert.equal((await snooze(later(24))).status, 200);
 });
 
+test("a locked task can be put off as far as its limit, and not at all without one", async (t) => {
+  const { call } = await app(t);
+  const due = new Date(Date.now() + HOUR).toISOString();
+  const add = async (maxSnooze: number | null, title: string, repeat: "daily" | null = null) => {
+    await call("PUT", "/api/settings", { ...settings, lockNew: true, maxSnooze });
+    const { open } = (await call("POST", "/api/tasks", { ...input({ due, repeat }), title, timeZone: "UTC" })).data;
+    const { id, locked } = open.find((x: any) => x.title === title);
+    assert.equal(locked, true);
+    return async (h: number) => (await call("POST", `/api/tasks/${id}/snooze`, { until: new Date(Date.parse(due) + h * HOUR).toISOString() })).status;
+  };
+  const day = await add(24, "A day");
+  assert.deepEqual([await day(3), await day(25), await day(24), await day(26)], [200, 409, 200, 409]);
+  assert.equal(await (await add(0, "Not at all"))(1), 409);
+  assert.equal(await (await add(null, "No limit"))(1), 409);
+  // Nor past the next time it's due
+  const daily = await add(72, "Daily", "daily");
+  assert.deepEqual([await daily(25), await daily(3)], [409, 200]);
+});
+
 test("snoozing a repeat moves this run only, and not past the next", async (t) => {
   const { call } = await app(t);
   const due = new Date(Date.now() + HOUR).toISOString();
@@ -431,7 +450,7 @@ test("new tasks can be locked from the start, and take photos from the app's cam
   await call("PUT", "/api/settings", { ...settings, lockNew: true, cameraOnly: true });
   const { id, locked } = (await call("POST", "/api/tasks", input({ proof: "photo", due: new Date(Date.now() + HOUR).toISOString() }))).data.open[0];
   assert.equal(locked, true);
-  assert.equal((await call("POST", `/api/tasks/${id}/snooze`, { until: new Date(Date.now() + 2 * HOUR).toISOString() })).status, 409);
+  assert.equal((await call("POST", `/api/tasks/${id}/snooze`, { until: new Date(Date.now() + 26 * HOUR).toISOString() })).status, 409);
   const path = `tasks/${id}/photos/after`;
   assert.equal((await call("POST", `/api/${path}`, JPEG)).status, 409);
   assert.equal((await call("POST", `/api/${path}`, JPEG, await sign(path, "existing", JPEG))).status, 409);

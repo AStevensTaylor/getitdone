@@ -556,7 +556,8 @@ export function createApp({ store, checker, vision, notifier, push, maps, auth, 
         const { until, reason } = await readJson(req, SnoozeBody);
         commit(() => {
           const task = openTask(me, id!, at);
-          checkUnlocked(task);
+          // A lock keeps to the limit the task was added with. Without one, putting it off again and again would be a way out
+          if (task.maxSnooze === null) checkUnlocked(task);
           if (task.creatorId !== me.id && task.maxSnooze === null) throw new HttpError(403, "Only the person who gave this task can put it off.");
           if (!task.due) throw new HttpError(409, "This task has no due time to put off.");
           if (Date.parse(until) <= Date.parse(task.due)) throw new HttpError(409, "It's already due later than that.");

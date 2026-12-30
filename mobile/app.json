@@ -2,7 +2,7 @@
   "expo": {
     "name": "GetItDone",
     "slug": "getitdone",
-    "version": "0.3.0",
+    "version": "0.3.1",
     "scheme": "getitdone",
     "orientation": "portrait",
     "userInterfaceStyle": "automatic",
@@ -10,7 +10,7 @@
     "platforms": ["android"],
     "android": {
       "package": "app.getitdone",
-      "versionCode": 3,
+      "versionCode": 4,
       "allowBackup": false,
       "adaptiveIcon": { "foregroundImage": "../assets/icon-512.png", "backgroundColor": "#a84f05" },
       "permissions": ["android.permission.READ_CALENDAR", "android.permission.USE_EXACT_ALARM", "android.permission.POST_NOTIFICATIONS"],

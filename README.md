@@ -14,7 +14,7 @@ A to-do list that checks your work. One small server holds your tasks and photos
 - **Being there**: a task can be finished by checking in at a place you've saved, such as the gym.
 - **Tags, health data and timers**: or by tapping an NFC tag, by reaching a goal of steps, exercise or sleep, or by staying on it for a set time.
 - **Steps**: "Break it down" splits a task into a checklist. With a before photo, or a finished photo that failed, the steps are about what's in the picture. Any step can ask for its own photo, which has to pass before the task can be finished.
-- **Locked tasks**: a locked task can't be changed, skipped or deleted, only done. Unlocking takes 24 hours.
+- **Locked tasks**: a locked task can't be changed, skipped or deleted, only done, or put off as far as its limit. Unlocking takes 24 hours.
 - **Several people**: everyone has their own list, and can give tasks to others.
 - **Accountability partners**: someone who's told when you miss a locked task, and has to agree before it can be unlocked.
 - **Taking turns**: a repeating task can go round a few people. Doing it passes it to the next.
@@ -181,6 +181,8 @@ Photos go only to that server. If it's off, they wait, and are checked within a 
 You can lock every new task, limit how far tasks can be put off, make the photo checks lenient or strict, accept only photos taken in the app, choose how finely tasks are broken down and how often photos are asked for, and get reminders ahead of time.
 
 A task keeps the lock, limit and strictness it was added with. Loosening the settings later only affects new tasks.
+
+A locked task can still be put off as far as its limit, counted from when it was first due. One without a limit can't be put off while it's locked.
 
 ## Points and streaks
 

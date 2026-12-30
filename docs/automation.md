@@ -140,7 +140,7 @@ The vision model checks a photo after the answer is sent. Ask for `GET tasks` un
 | `PUT tasks/:id` | Change it. Send every field, not just the ones that change: one that's left out goes back to its default, apart from `size`, `steps`, `startTime`, `ownerId`, `tagId`, `persistent`, `partnerId`, `rotation`, `goal` and `minutes`, which stay as they are. Give steps that stay their `id` |
 | `DELETE tasks/:id` | Delete it. A repeating one stops |
 | `POST tasks/:id/skip` | Skip this run of a repeating task |
-| `POST tasks/:id/snooze` | Put it off: `{"until": "2026-03-02T12:00:00Z", "reason": "no_time"}`. A reason is `too_big`, `no_start`, `no_time`, `no_mood`, `waiting` or `pointless`, or left out |
+| `POST tasks/:id/snooze` | Put it off: `{"until": "2026-03-02T12:00:00Z", "reason": "no_time"}`. A reason is `too_big`, `no_start`, `no_time`, `no_mood`, `waiting` or `pointless`, or left out. A locked task needs a limit (`maxSnooze`, in hours) to be put off, and goes no further than that |
 | `POST tasks/:id/steps/:step` | Tick a step: `{"done": true}` |
 | `POST tasks/:id/steps/:step/photo` | Prove a step that needs a photo |
 | `POST tasks/:id/breakdown` | Have the model split it into steps. Takes up to a few minutes |
