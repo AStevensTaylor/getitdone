@@ -9,6 +9,7 @@ import { useSyncExternalStore } from "react";
 import DeviceKey from "../modules/device-key";
 import { withChanges, type Op, type Problem, type Source, type State, type Task } from "./model";
 import { tellNews } from "./news";
+import { computer } from "./platform";
 import { remind } from "./reminders";
 import { timeZone } from "./when";
 import { showOnWidget } from "./widget";
@@ -143,7 +144,7 @@ async function run() {
         update(state ? { state } : {});
       }
       update({ state: await api<State>("GET", "tasks"), offline: false, error: null });
-      void verify();
+      if (!computer) void verify();
     } catch (e) {
       const offline = !(e instanceof ApiError) || e.status === 0;
       update({ offline, error: offline ? null : (e as Error).message });

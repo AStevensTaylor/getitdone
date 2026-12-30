@@ -1,0 +1,10 @@
+.vs/
+x64/
+ARM64/
+packages/
+*.binlog
+*.user
+**/Generated Files/
+/GetItDone/Bundle/
+/GetItDone/codegen/
+/GetItDone/obj/

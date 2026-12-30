@@ -1,0 +1,29 @@
+{
+  "name": "getitdone-linux",
+  "version": "0.1.0",
+  "private": true,
+  "main": "index.js",
+  "scripts": {
+    "prepare-app": "node ../prepare.js linux",
+    "gtk": "npm run prepare-app && react-native run-gtk",
+    "build": "npm run prepare-app && react-native build-gtk",
+    "check": "tsc"
+  },
+  "dependencies": {
+    "@noble/curves": "^2.5.2",
+    "@noble/hashes": "^2.5.1",
+    "@react-native-gtk/gtk": "0.89.0-alpha.3",
+    "getitdone-host": "file:packages/host",
+    "react": "19.3.0",
+    "react-native": "0.89.1"
+  },
+  "devDependencies": {
+    "@react-native-community/cli": "21.1.2",
+    "@react-native-gtk/automation": "0.89.0-alpha.3",
+    "@react-native/community-cli-plugin": "0.89.1",
+    "@react-native/metro-config": "0.89.1",
+    "@react-native/typescript-config": "0.89.1",
+    "@types/react": "^19.2.0",
+    "typescript": "^7.1.2"
+  }
+}

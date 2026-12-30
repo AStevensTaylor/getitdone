@@ -1,0 +1,13 @@
+require File.join(__dir__, "../node_modules/react-native-macos/scripts/react_native_pods.rb")
+
+prepare_react_native_project!
+
+target "GetItDone" do
+  platform :macos, "14.0"
+  use_native_modules!
+  use_react_native!(path: "../node_modules/react-native-macos", app_path: "#{Pod::Config.instance.installation_root}/..")
+
+  post_install do |installer|
+    react_native_post_install(installer)
+  end
+end

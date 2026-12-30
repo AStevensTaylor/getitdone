@@ -1,0 +1,19 @@
+{
+  "extends": "@react-native/typescript-config",
+  "compilerOptions": {
+    "strict": true,
+    "noUncheckedIndexedAccess": true,
+    "types": [],
+    "paths": {
+      "expo-crypto": ["./app/shims/expo-crypto.ts"],
+      "expo-file-system": ["./app/shims/expo-file-system.ts"],
+      "expo-file-system/legacy": ["./app/shims/expo-file-system-legacy.ts"],
+      "expo-notifications": ["./app/shims/expo-notifications.ts"],
+      "expo-sqlite/kv-store": ["./app/shims/expo-sqlite-kv-store.ts"],
+      "expo-status-bar": ["./app/shims/expo-status-bar.ts"],
+      "react-native-safe-area-context": ["./app/shims/safe-area-context.tsx"],
+      "@react-native-community/datetimepicker": ["./app/shims/datetimepicker.ts"]
+    }
+  },
+  "include": ["app"]
+}

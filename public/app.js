@@ -543,10 +543,12 @@ $("#problems button").onclick = async () => {
 // ---- Photos ----
 
 const LONG_SIDE = 1600;
+/** For a whole screen, whose text would be too small to read at that. */
+const LONG_SCREEN = 2560;
 
 /** Shrink a picture to what the model needs. Redrawing it also drops the location and other details phones store. */
-async function shrink(picture, width, height) {
-  const scale = Math.min(1, LONG_SIDE / Math.max(width, height));
+async function shrink(picture, width, height, longSide = LONG_SIDE) {
+  const scale = Math.min(1, longSide / Math.max(width, height));
   const canvas = el("canvas", { width: Math.round(width * scale), height: Math.round(height * scale) });
   canvas.getContext("2d").drawImage(picture, 0, 0, canvas.width, canvas.height);
   const blob = await new Promise((done) => canvas.toBlob(done, "image/jpeg", 0.88));
@@ -583,6 +585,8 @@ async function sign(blob, source, at, path) {
   return { "x-source": source, "x-device": base64url(await crypto.subtle.exportKey("raw", publicKey)), "x-signature": base64url(signature) };
 }
 
+/** Phones' browsers can't capture the screen, though some say they can. */
+const canCapture = Boolean(navigator.mediaDevices?.getDisplayMedia) && !/Android|iPhone|iPad/.test(navigator.userAgent);
 const camera = $("#camera");
 const video = $("#camera video");
 const still = $("#still");
@@ -601,7 +605,7 @@ async function startCamera() {
     video.srcObject = stream;
     await video.play();
   } catch {
-    if (shot === forShot) $("#camera-error").textContent = "The camera isn't available. Allow it in your browser's settings" + (shot.task.cameraOnly ? "." : ", or choose a photo instead.");
+    if (shot === forShot) $("#camera-error").textContent = "The camera isn't available. Allow it in your browser's settings" + (shot.task.cameraOnly ? "." : `, or choose a photo${canCapture ? " or capture your screen" : ""} instead.`);
   }
   cameraButtons();
 }
@@ -617,6 +621,7 @@ function cameraButtons() {
   still.hidden = !taken;
   $("#shutter").hidden = $("#flip").hidden = taken || !video.srcObject;
   $("#pick").hidden = taken || shot?.task.cameraOnly;
+  $("#capture").hidden = $("#pick").hidden || !canCapture;
   $("#use").hidden = $("#retake").hidden = !taken;
 }
 
@@ -663,6 +668,27 @@ $("#retake").onclick = () => {
   shot.blob = null;
   cameraButtons();
   void startCamera();
+};
+$("#capture").onclick = async () => {
+  const forShot = shot;
+  const screen = el("video", { muted: true });
+  $("#camera-error").textContent = "";
+  $("#capture").disabled = true;
+  try {
+    // The browser asks what to capture
+    screen.srcObject = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: false });
+    await screen.play();
+    // The first picture can come before the screen has settled
+    await new Promise((done) => setTimeout(done, 700));
+    const blob = await shrink(screen, screen.videoWidth, screen.videoHeight, LONG_SCREEN);
+    if (shot === forShot && camera.open) hold(blob, "screenshot");
+  } catch (e) {
+    // Changing your mind isn't an error, but the browser doesn't tell that from being blocked
+    if (shot === forShot) $("#camera-error").textContent = e.name === "NotAllowedError" ? "Nothing was captured. If you weren't asked what to capture, allow screen recording in your computer's settings." : "The screen couldn't be captured. Take a screenshot and choose it instead.";
+  } finally {
+    screen.srcObject?.getTracks().forEach((t) => t.stop());
+    $("#capture").disabled = false;
+  }
 };
 $("#pick").onclick = () => $("#file").click();
 $("#file").onchange = async () => {
@@ -1059,7 +1085,9 @@ async function showInstall() {
   const how = $("#install-how");
   how.hidden = installed || Boolean(installPrompt) || apk;
   how.textContent = apple ? "Tap the Share button, then \"Add to Home Screen\"." : "Open your browser's menu and choose \"Install app\" or \"Add to Home Screen\". If it isn't there, this browser can't install it, or it's installed already.";
-  $("#install").hidden = installed && !apk;
+  const computer = !android && !apple;
+  $("#install-desktop").hidden = $("#get-desktop").hidden = !computer;
+  $("#install").hidden = installed && !apk && !computer;
 }
 $("#install-web").onclick = async () => {
   const asked = installPrompt;

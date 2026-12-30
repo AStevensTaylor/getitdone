@@ -1,0 +1,10 @@
+node_modules/
+dist/
+build/
+/linux/app/
+/macos/app/
+/windows/app/
+/linux/packages/host/src/
+/macos/macos/Pods/
+/macos/macos/build/
+/macos/macos/*.xcworkspace/

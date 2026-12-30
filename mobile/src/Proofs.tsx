@@ -6,6 +6,7 @@ import type { ExtraInput, Proof, State, Tag, Task } from "./model";
 import { goalReached, readTag, stopReading } from "./evidence";
 import { remind } from "./reminders";
 import { Button, Choice, Field, Page, s, T } from "./ui";
+import { computer } from "./platform";
 
 const clock = (ms: number) => {
   const left = Math.max(0, Math.ceil(ms / 1000)), two = (n: number) => String(n).padStart(2, "0");
@@ -126,7 +127,7 @@ export function TagList({ tags, busy, onRemove }: { tags: Tag[]; busy: boolean; 
           <Button kind="quiet" label="Remove" disabled={busy} onPress={() => onRemove(t)} />
         </View>
       ))}
-      <View style={{ alignItems: "flex-start" }}><Button label="Add a tag" onPress={() => setAdding(true)} /></View>
+      {computer ? <T kind="soft">Add tags on your phone.</T> : <View style={{ alignItems: "flex-start" }}><Button label="Add a tag" onPress={() => setAdding(true)} /></View>}
       {adding && <AddTag onClose={() => setAdding(false)} />}
     </>
   );
@@ -174,7 +175,7 @@ export function ProofFields({ proof, draft, own, tags, set }: { proof: Proof; dr
   return (
     <View>
       {all.length > 0 && <Choice label="Which tag?" value={draft.tagId ?? null} onChange={(tagId) => set({ tagId })} options={all.map((t) => [t.id, t.name] as const)} />}
-      <View style={{ alignItems: "flex-start", marginBottom: 16 }}><Button label="Add a tag" onPress={() => setAdding(true)} /></View>
+      {computer ? <T kind="soft" style={{ marginBottom: 16 }}>Add tags on your phone.</T> : <View style={{ alignItems: "flex-start", marginBottom: 16 }}><Button label="Add a tag" onPress={() => setAdding(true)} /></View>}
       {adding && <AddTag onClose={(tagId) => { setAdding(false); if (tagId) set({ tagId }); }} />}
     </View>
   );

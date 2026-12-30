@@ -1,7 +1,8 @@
 import { StatusBar } from "expo-status-bar";
 import { createContext, useContext, type ReactNode } from "react";
-import { ActivityIndicator, KeyboardAvoidingView, Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, useColorScheme, View, type TextInputProps, type TextProps } from "react-native";
+import { ActivityIndicator, KeyboardAvoidingView, Pressable, ScrollView, StyleSheet, Text, TextInput, useColorScheme, View, type TextInputProps, type TextProps } from "react-native";
 import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
+import { Layers, Modal } from "./layers";
 
 const light = { bg: "#faf8f5", card: "#ffffff", ink: "#211d18", soft: "#6b6359", line: "#e3ddd4", accent: "#a84f05", onAccent: "#ffffff", good: "#27703f", bad: "#b3261e", wait: "#f6ecdc" };
 const dark: typeof light = { bg: "#171411", card: "#221e1a", ink: "#f1ece5", soft: "#aaa095", line: "#3a342d", accent: "#f0a04b", onAccent: "#231300", good: "#7fcf97", bad: "#ff9c92", wait: "#33291b" };
@@ -15,6 +16,7 @@ export function Root({ children }: { children: ReactNode }) {
       <Theme.Provider value={scheme === "dark" ? dark : light}>
         <StatusBar style="auto" />
         {children}
+        <Layers />
       </Theme.Provider>
     </SafeAreaProvider>
   );

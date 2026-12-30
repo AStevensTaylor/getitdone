@@ -1,0 +1,8 @@
+{
+  "name": "getitdone-host",
+  "version": "0.1.0",
+  "private": true,
+  "description": "What GetItDone needs of a Linux desktop",
+  "main": "src/NativeHost.ts",
+  "codegenConfig": { "name": "GetItDoneHostSpec", "type": "modules", "jsSrcsDir": "src" }
+}

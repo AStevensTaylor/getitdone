@@ -1,0 +1,13 @@
+{
+  "name": "GetItDone",
+  "displayName": "GetItDone",
+  "version": "0.1.0",
+  "gtk": {
+    "applicationId": "app.getitdone.desktop",
+    "window": { "width": 720, "height": 860, "minimumWidth": 360, "minimumHeight": 480 },
+    "icon": "./app/icon.svg",
+    "categories": ["Office"],
+    "metainfo": "./metainfo.xml",
+    "flatpak": { "finishArgs": ["--share=network"] }
+  }
+}

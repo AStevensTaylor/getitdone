@@ -5,6 +5,7 @@ import { time, type Task } from "./model";
 import { phoneEvents, setPhoneCalendar, usePhoneCalendar, type PhoneEvent } from "./phone-calendar";
 import { Button, Page, s, T, useTheme } from "./ui";
 import { startOfDay, when } from "./when";
+import { computer } from "./platform";
 
 const WEEKS = 4;
 const clock = (t: number) => new Date(t).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
@@ -94,7 +95,7 @@ export function Calendar({ onClose, onShow }: { onClose: () => void; onShow: (id
         {chosen !== null && <Button kind="quiet" label="Whole week" onPress={() => setChosen(null)} />}
         <Button kind="quiet" label="Week after" disabled={week === WEEKS - 1} onPress={() => move(1)} />
       </View>
-      {(!on || !!error) && (
+      {!computer && (!on || !!error) && (
         <View style={[s.banner, { backgroundColor: c.wait, marginTop: 8 }]}>
           <T>{error || "This page can also show what's in this phone's calendar, and new tasks can be planned around it. Your server only learns when you're busy, never what with."}</T>
           <View style={{ alignItems: "flex-start" }}><Button label="Use this phone's calendar" onPress={() => void turnOn()} /></View>

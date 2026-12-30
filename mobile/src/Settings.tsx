@@ -7,8 +7,9 @@ import { setPhoneCalendar, usePhoneCalendar } from "./phone-calendar";
 import { AddPlace } from "./Places";
 import { TagList } from "./Proofs";
 import { Button, Choice, Page, s, T, Tick } from "./ui";
-import { checkForUpdate, install, useUpdate, version } from "./updates";
+import { checkForUpdate, install, updatesText, useUpdate, version } from "./updates";
 import { setWidgetNames, widgetNames } from "./widget";
+import { computer, ComputerSettings, device } from "./platform";
 
 export function Settings({ onClose, onServer }: { onClose: () => void; onServer: () => void }) {
   const { state, server, view } = useData();
@@ -91,15 +92,17 @@ export function Settings({ onClose, onServer }: { onClose: () => void; onServer:
       ))}
       <View style={{ alignItems: "flex-start" }}><Button label="Add a place" onPress={() => setAdding(true)} /></View>
       <TagList tags={state!.tags ?? []} busy={busy} onRemove={(t) => void work(async () => setState(await api<State>("DELETE", `tags/${t.id}`)))} />
-      <T kind="heading">This phone</T>
+      <T kind="heading">{`This ${device}`}</T>
+      {computer ? <ComputerSettings /> : <>
       <Tick label="Use this phone's calendar" checked={phoneCalendar} disabled={busy} onChange={(on) => void work(() => setPhoneCalendar(on))} />
       <T kind="soft" style={{ marginBottom: 10 }}>Shows your events on the Calendar page, and plans new tasks around them. Your server only learns when you're busy, never what with.</T>
       <Tick label="Show task names on the widget" checked={names} onChange={(show) => { setNames(show); setWidgetNames(show, view); }} />
       <T kind="soft">{ok ? "Verified: photos are signed in this phone's secure hardware." : `Not verified${why ? `: ${why}` : " yet."}`}</T>
+      </>}
       <T kind="soft">{`Server: ${server}`}</T>
       <View style={{ alignItems: "flex-start", marginTop: 8 }}><Button label="Change server" onPress={onServer} /></View>
       <T kind="soft" style={{ marginTop: 16 }}>{update ? `Version ${version}. Version ${update.version} is ready.` : `Version ${version}${checked ? ". That's the latest." : ""}`}</T>
-      <T kind="soft">New versions come from your server, over Wi-Fi. Once you've let this app install them, they go in by themselves on Android 12 and later, while you're not using it.</T>
+      <T kind="soft">{updatesText}</T>
       <View style={{ alignItems: "flex-start", marginTop: 8 }}>
         {update ? <Button label="Update now" busy={busy} onPress={() => void work(install)} /> : <Button label="Check for updates" busy={busy} onPress={() => void work(async () => { await checkForUpdate(true); setChecked(true); })} />}
       </View>

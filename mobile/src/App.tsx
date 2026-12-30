@@ -9,6 +9,7 @@ import { connect, dismissProblems, sendPhoto, sync, useData } from "./data";
 import { Editor } from "./Editor";
 import { Spot, useStarts, useWaitingShare } from "./Incoming";
 import { early, photoProof, time, type Task } from "./model";
+import { device } from "./platform";
 import { OthersTurnCard, PartnerCard, TrustCard } from "./People";
 import { Now } from "./Now";
 import { Progress } from "./Progress";
@@ -136,10 +137,10 @@ function Home({ onServer }: { onServer: () => void }) {
         {state!.balance !== undefined && <View style={{ marginRight: 8 }}><Button label={`${state!.balance.toLocaleString()} ${state!.balance === 1 ? "point" : "points"}`} onPress={() => setPage("rewards")} /></View>}
         <Button kind="primary" label="Add task" onPress={() => setPage("add")} />
       </View>
-      <ScrollView ref={list} innerViewRef={content} contentContainerStyle={{ padding: 16, paddingBottom: 40 }} refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => { setRefreshing(true); void sync().finally(() => setRefreshing(false)); }} />}>
+      <ScrollView ref={list} innerViewRef={content as never} contentContainerStyle={{ padding: 16, paddingBottom: 40 }} refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => { setRefreshing(true); void sync().finally(() => setRefreshing(false)); }} />}>
         {offline && (
           <View style={[s.banner, { backgroundColor: c.wait }]}>
-            <T>{waiting ? `You're offline. ${waiting} ${waiting === 1 ? "change is" : "changes are"} saved on this phone and will be sent when you're back.` : "You're offline. You can carry on, and it will catch up when you're back."}</T>
+            <T>{waiting ? `You're offline. ${waiting} ${waiting === 1 ? "change is" : "changes are"} saved on this ${device} and will be sent when you're back.` : "You're offline. You can carry on, and it will catch up when you're back."}</T>
           </View>
         )}
         {!!(error || photoError) && <View style={[s.banner, { backgroundColor: c.wait }]}><T>{error || photoError}</T></View>}

@@ -1,0 +1,26 @@
+{
+  "name": "getitdone-windows",
+  "version": "0.1.0",
+  "private": true,
+  "main": "index.js",
+  "scripts": {
+    "prepare-app": "node ../prepare.js windows",
+    "build": "npm run prepare-app && msbuild windows/GetItDone.sln -restore -m -p:Configuration=Release -p:Platform=x64",
+    "check": "tsc"
+  },
+  "dependencies": {
+    "@noble/curves": "^2.5.2",
+    "@noble/hashes": "^2.5.1",
+    "react": "19.2.3",
+    "react-native": "0.85.3",
+    "react-native-windows": "0.85.4"
+  },
+  "devDependencies": {
+    "@react-native-community/cli": "20.0.0",
+    "@react-native/babel-preset": "0.85.3",
+    "@react-native/metro-config": "0.85.3",
+    "@react-native/typescript-config": "0.85.3",
+    "@types/react": "^19.2.0",
+    "typescript": "^7.1.2"
+  }
+}

@@ -9,6 +9,7 @@ import { Snooze } from "./Snooze";
 import { ProofButton, TimerButtons } from "./Proofs";
 import { Button, Page, s, T, Tick, useTheme } from "./ui";
 import { when } from "./when";
+import { computer, device } from "./platform";
 
 export const REPEATS = { daily: "every day", weekdays: "every weekday", weekly: "every week", fortnightly: "every two weeks", monthly: "every month" };
 const SOURCES = { camera: "taken in the app", screenshot: "screenshot", existing: "existing photo" };
@@ -60,7 +61,7 @@ function Picture({ photo, label, size }: { photo: Photo; label: string; size?: n
 
 function Verdict({ photo, pass = "Passed.", fail = "Not done yet." }: { photo: Photo; pass?: string; fail?: string }) {
   const { offline, state } = snapshot();
-  if (photo.uri) return <T kind="soft">{offline ? "Saved on this phone. It will be sent and checked when you're back online." : "Sending photo…"}</T>;
+  if (photo.uri) return <T kind="soft">{offline ? `Saved on this ${device}. It will be sent and checked when you're back online.` : "Sending photo…"}</T>;
   if (!photo.check) return <T kind="soft">{state?.problem ? `Waiting to be checked. ${state.problem}` : "Checking your photo…"}</T>;
   const ok = photo.check.verdict === "pass";
   return (
@@ -138,6 +139,7 @@ export function Card({ task, actions }: { task: Task; actions: Actions }) {
     if (needsBefore) return <Button kind="primary" label={task.before ? "Retake before photo" : "Take before photo"} onPress={() => actions.take(task, "photos/before", "Before photo")} />;
     if (needsStepPhoto || (!photoProof(task) && task.steps.some((x) => x.needsPhoto && !x.done))) return <T kind="soft">Steps still need a photo</T>;
     if (task.proof === "none") return <Button kind="primary" label="Done" onPress={() => post("done")} />;
+    if (computer && ["tag", "health", "place"].includes(task.proof)) return <T kind="soft">Finish this one on your phone</T>;
     if (task.proof === "tag" || task.proof === "health") return <ProofButton task={task} during={during} />;
     if (task.proof === "place") return <Button kind="primary" label="I'm here" onPress={() => void during("Finding where you are…", async () => post("checkin", await position()))} />;
     if (!task.after) return <Button kind="primary" label={task.proof === "photo" ? "Take photo" : "Take after photo"} onPress={() => actions.take(task, "photos/after", "Finished photo")} />;

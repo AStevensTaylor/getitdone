@@ -1,0 +1,135 @@
+# Builds the Linux, Windows and Mac apps and the terminal app, and tests each on its own system. A tag like v1.2.3 puts
+# them on the releases page, where the apps look for updates.
+name: Desktop apps
+
+on:
+  push:
+    branches: [main, desktop]
+    tags: ["v*"]
+    paths: ["desktop/**", "mobile/src/**", "assets/**", ".github/workflows/desktop.yml"]
+  pull_request:
+    paths: ["desktop/**", "mobile/src/**", "assets/**", ".github/workflows/desktop.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: desktop-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+
+env:
+  NODE: 26
+
+jobs:
+  terminal:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, ubuntu-26.04-arm, windows-latest, macos-latest, macos-26-intel]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/setup-node@v7.2.0
+        with: { node-version: "${{ env.NODE }}" }
+      - run: npm ci
+      - run: npm ci
+        working-directory: desktop
+      - run: npm run check
+        working-directory: desktop
+      - run: node --test test/cli.test.ts
+      - run: node cli/build.js --program
+        working-directory: desktop
+      - name: Start the program
+        shell: bash
+        run: desktop/dist/getitdone-cli-* --help
+      - uses: actions/upload-artifact@v7.0.2
+        with:
+          name: terminal-${{ matrix.os }}
+          path: |
+            desktop/dist/getitdone-cli-*
+            ${{ matrix.os == 'ubuntu-latest' && 'desktop/dist/getitdone.mjs' || '' }}
+
+  linux:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/setup-node@v7.2.0
+        with: { node-version: "${{ env.NODE }}" }
+      - name: Flatpak
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y flatpak
+          flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+      - run: node ../prepare.js linux && npm ci
+        working-directory: desktop/linux
+      - run: npm run check
+        working-directory: desktop/linux
+      - run: npx react-native build-gtk
+        working-directory: desktop/linux
+      - run: |
+          mkdir -p desktop/dist
+          mv desktop/linux/build/flatpak/*.flatpak desktop/dist/GetItDone-linux-x64.flatpak
+      - uses: actions/upload-artifact@v7.0.2
+        with: { name: linux, path: desktop/dist/GetItDone-linux-x64.flatpak }
+
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 90
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/setup-node@v7.2.0
+        with: { node-version: "${{ env.NODE }}" }
+      - uses: microsoft/setup-msbuild@v3
+      - run: node ../prepare.js windows && npm ci
+        working-directory: desktop/windows
+      - run: npm run check
+        working-directory: desktop/windows
+      - name: Build
+        working-directory: desktop/windows
+        run: |
+          version=$(node -p "require('../package.json').version")
+          msbuild.exe windows/GetItDone.sln -restore -m -v:minimal -bl:build.binlog -p:Configuration=Release -p:Platform=x64 -p:AppVersion=$version
+      - name: Installer
+        working-directory: desktop/windows/windows
+        run: |
+          version=$(node -p "require('../../package.json').version")
+          MSYS2_ARG_CONV_EXCL='*' "/c/Program Files (x86)/Inno Setup 6/ISCC.exe" /DVersion=$version /Qp installer.iss
+      - uses: actions/upload-artifact@v7.0.2
+        with: { name: windows, path: desktop/windows/dist/GetItDone-windows-x64.exe }
+      - if: failure()
+        uses: actions/upload-artifact@v7.0.2
+        with: { name: windows-log, path: desktop/windows/build.binlog, if-no-files-found: ignore }
+
+  mac:
+    runs-on: macos-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/setup-node@v7.2.0
+        with: { node-version: "${{ env.NODE }}" }
+      - run: node ../prepare.js macos && npm ci
+        working-directory: desktop/macos
+      - run: npm run check
+        working-directory: desktop/macos
+      - run: pod install
+        working-directory: desktop/macos/macos
+      - name: Build
+        working-directory: desktop/macos
+        run: |
+          set -o pipefail
+          xcodebuild -workspace macos/GetItDone.xcworkspace -scheme GetItDone -configuration Release -derivedDataPath build \
+            -destination "generic/platform=macOS" ARCHS="arm64 x86_64" ONLY_ACTIVE_ARCH=NO \
+            MARKETING_VERSION="$(node -p "require('../package.json').version")" build > build.log 2>&1 \
+            || { grep -n -A8 "error:" build.log | head -150; tail -40 build.log; exit 1; }
+      - run: |
+          mkdir -p ../dist
+          app=build/Build/Products/Release/GetItDone.app
+          codesign --verify --deep --strict "$app"
+          lipo -archs "$app/Contents/MacOS/GetItDone"
+          ditto -c -k --keepParent "$app" ../dist/GetItDone-mac.zip
+        working-directory: desktop/macos
+      - uses: actions/upload-artifact@v7.0.2
+        with: { name: mac, path: desktop/dist/GetItDone-mac.zip }

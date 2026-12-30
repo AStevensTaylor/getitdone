@@ -9,6 +9,7 @@ import Updates from "../modules/updates";
 import { snapshot } from "./data";
 
 export const version = Updates.version;
+export const updatesText = "New versions come from your server, over Wi-Fi. Once you've let this app install them, they go in by themselves on Android 12 and later, while you're not using it.";
 const CHECK_EVERY = 3_600_000;
 /** How long the app has to have been left alone before an update may close it. */
 const LEFT_ALONE = 10 * 60_000;

@@ -13,6 +13,7 @@ import { AddPlace } from "./Places";
 import { ProofFields, readProof, type ProofDraft } from "./Proofs";
 import { Button, Choice, Field, Page, s, T, Tick } from "./ui";
 import { dueAgain, opensFrom, timeZone, when } from "./when";
+import { computer } from "./platform";
 
 void DateTimePicker;
 
@@ -79,7 +80,7 @@ export function Editor({ task, copy, start, onClose }: { task: Task | null; copy
     try {
       // Without a connection this fails within seconds, where the plan is given minutes
       await api("GET", "tasks");
-      const p = await api<Plan>("POST", "plan", { description: words.trim(), proofs: ["tag", "health", "timer"], timeZone: timeZone(), photo: photo ? await new File(photo.uri).base64() : null, busy: await busyTimes() });
+      const p = await api<Plan>("POST", "plan", { description: words.trim(), proofs: computer ? ["timer"] : ["tag", "health", "timer"], timeZone: timeZone(), photo: photo ? await new File(photo.uri).base64() : null, busy: await busyTimes() });
       setMoved(p.movedFrom && p.due ? { from: p.movedFrom, to: p.due } : null);
       setDraft({ ...blank, ...p, steps: p.steps.map((x) => ({ ...x, id: Crypto.randomUUID() })) });
     } catch (e) {
