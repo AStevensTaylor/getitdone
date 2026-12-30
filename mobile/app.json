@@ -23,6 +23,7 @@
       "expo-sqlite",
       "expo-image-picker",
       "expo-background-task",
+      "./plugins/health-connect.js",
       ["expo-build-properties", { "android": { "minSdkVersion": 28 } }]
     ]
   }

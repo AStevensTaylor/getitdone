@@ -5,7 +5,7 @@ importScripts("/outbox.js");
 
 const SHELL = "shell";
 const PHOTOS = "photos";
-const FILES = ["/", "/app.js", "/outbox.js", "/style.css", "/manifest.webmanifest", "/icon.svg", "/icon-192.png"];
+const FILES = ["/", "/app.js", "/proofs.js", "/outbox.js", "/style.css", "/manifest.webmanifest", "/icon.svg", "/icon-192.png"];
 
 self.addEventListener("install", (event) => {
   self.skipWaiting();

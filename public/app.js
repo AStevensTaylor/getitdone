@@ -2,6 +2,8 @@
 // The page. What it shows is the last list the server sent, with the changes that haven't reached the server yet applied
 // on top. Every change goes through the queue in outbox.js, online or not.
 
+import { applyProof, applyTimer, asks, finishedWith, PROOFS, runTimers, setUpFields, timerButtons } from "./proofs.js";
+
 const $ = (/** @type {string} */ s, root = document) => /** @type {any} */ (root.querySelector(s));
 
 /** Build an element. Text always goes in as text, never as HTML. */
@@ -139,6 +141,7 @@ function current() {
 
 /** What a new task takes from the settings. */
 const placeOf = (view, task, id) => (task?.place?.id === id ? task.place : (view.places?.find((p) => p.id === id) ?? null));
+const tagOf = (view, task, id) => (task?.tag?.id === id ? task.tag : (view.tags?.find((t) => t.id === id) ?? null));
 const rules = (s) => ({ locked: s?.lockNew ?? false, maxSnooze: s?.maxSnooze ?? null, strictness: s?.strictness ?? "normal", cameraOnly: s?.cameraOnly ?? false });
 
 /** What only some tasks have. See server/extras.ts. */
@@ -150,7 +153,7 @@ function apply(view, op) {
   if (!id) {
     const { steps, timeZone: _, ...fields } = op.body;
     return place({
-      ...NO_EXTRAS, ...fields, ...rules(view.settings), firstDue: fields.due, latestDue: null, checkIn: null, points: 0, run: 0, snoozed: 0, place: placeOf(view, null, fields.placeId), ownerId: fields.ownerId ?? view.me, creatorId: view.me, status: "open", opensAt: null, closedAt: null, unlockAt: null, before: null, after: null,
+      ...NO_EXTRAS, ...fields, ...rules(view.settings), firstDue: fields.due, latestDue: null, checkIn: null, points: 0, run: 0, snoozed: 0, place: placeOf(view, null, fields.placeId), tag: tagOf(view, null, fields.tagId), timerAt: null, ownerId: fields.ownerId ?? view.me, creatorId: view.me, status: "open", opensAt: null, closedAt: null, unlockAt: null, before: null, after: null,
       steps: steps.map((s) => ({ ...s, done: false, photo: null })),
     });
   }
@@ -166,7 +169,7 @@ function apply(view, op) {
   if (op.method === "PUT") {
     const { steps, timeZone: _, ...fields } = op.body;
     leave();
-    Object.assign(task, fields, { place: placeOf(view, task, fields.placeId), steps: steps.map((s) => task.steps.find((was) => was.id === s.id && Object.assign(was, s)) ?? { ...s, done: false, photo: null }) });
+    Object.assign(task, fields, { place: placeOf(view, task, fields.placeId), tag: tagOf(view, task, fields.tagId), steps: steps.map((s) => task.steps.find((was) => was.id === s.id && Object.assign(was, s)) ?? { ...s, done: false, photo: null }) });
     return place(task);
   }
   const step = action === "steps" && task.steps.find((s) => s.id === sub);
@@ -174,6 +177,8 @@ function apply(view, op) {
   else if (step && last === "photo") step.photo = localPhoto(op);
   else if (step) step.done = op.body.done;
   else if (action === "done" || action === "checkin") close("done");
+  else if (action === "timer") applyTimer(task, op);
+  else if (action === "prove") (applyProof(task, op), close("done"));
   else if (action === "skip") close("skipped");
   else if (action === "snooze") task.due = op.body.until;
   else if (action === "handback") leave();
@@ -376,12 +381,14 @@ function card(task) {
   const button = (textContent, onclick, className = "") => el("button", { type: "button", textContent, onclick, className, disabled: busy.has(task.id) });
   const buttons = [];
   if (!mine) {
-    const sent = task.before || task.after || task.steps.some((s) => s.done || s.photo);
+    const sent = task.timerAt || task.before || task.after || task.steps.some((s) => s.done || s.photo);
     buttons.push(el("span", { className: "soft", textContent: sent ? "Started" : "Not started yet" }));
   } else if (busy.has(task.id)) buttons.push(el("span", { className: "soft", role: "status", textContent: busy.get(task.id) }));
   else if (early) buttons.push(el("span", { className: "soft", textContent: `Opens ${when(task.opensAt)}` }));
+  else if (task.proof === "timer") buttons.push(...timerButtons(el, button, task, task.steps.some((s) => s.needsPhoto && !s.done), change));
   else if (!photoProof(task) && task.steps.some((s) => s.needsPhoto && !s.done)) buttons.push(el("span", { className: "soft", textContent: "Steps still need a photo" }));
   else if (task.proof === "none") buttons.push(button("Done", () => change(task, "POST", `tasks/${task.id}/done`), "primary"));
+  else if (task.proof === "tag" || task.proof === "health") buttons.push(el("span", { className: "soft", textContent: "Finish this one in the Android app" }));
   else if (task.proof === "place") buttons.push(button("I'm here", () => checkIn(task), "primary"));
   else {
     const needsBefore = task.proof === "before_after" && !task.after && (!task.before || task.before.check?.verdict === "fail");
@@ -412,6 +419,7 @@ function card(task) {
     meta(task),
     task.notes && el("p", { textContent: task.notes }),
     task.proof === "place" && el("p", { className: "soft", textContent: `Be at: ${task.place?.name}` }),
+    asks(task) && el("p", { className: "soft", textContent: asks(task) }),
     photoProof(task) && task.standard && el("p", { className: "soft", textContent: `Photo must show: ${task.standard}` }),
     photos(task),
     result(task),
@@ -426,6 +434,7 @@ function closedRow(task, open) {
     el("summary", {}, el("span", { textContent: task.title }), el("span", { className: "soft", textContent: `${STATUS_TEXT[task.status]}${isMine(task) ? "" : ` by ${person(task.ownerId)}`} ${when(task.closedAt)}${task.points ? `, +${task.points}` : ""}` })),
     meta(task),
     task.notes && el("p", { textContent: task.notes }),
+    task.evidence && el("p", { className: "soft", textContent: finishedWith(task) }),
     photos(task),
     result(task),
     steps(task),
@@ -644,10 +653,12 @@ const showFields = (yes) => {
   $("#describe").hidden = yes;
   $("#fields").hidden = !yes;
 };
+const proofFields = setUpFields(form);
 const syncStandard = () => {
   const proof = field("proof").value;
-  $("#standard").hidden = proof === "none" || proof === "place";
+  $("#standard").hidden = !photoProof({ proof });
   $("#where").hidden = proof !== "place";
+  proofFields.sync();
 };
 /** The places to pick from, with the task's own even if it's no longer on the list. */
 function showPlaces(chosen) {
@@ -678,7 +689,9 @@ function dueAgain(due, repeat) {
 function duplicate(task) {
   // A place that someone else saved can only be used in their tasks
   const place = state.places?.find((p) => p.id === task.place?.id) ?? null;
-  edit(null, { ...task, place, due: dueAgain(task.due, task.repeat), steps: task.steps.map(({ title, needsPhoto }) => ({ title, needsPhoto })) });
+  // The same goes for a tag
+  const tag = state.tags?.find((t) => t.id === task.tag?.id) ?? null;
+  edit(null, { ...task, place, tag, due: dueAgain(task.due, task.repeat), steps: task.steps.map(({ title, needsPhoto }) => ({ title, needsPhoto })) });
 }
 
 /** Open the editor for a task, or for a new one, filled in from `copy` if there is one. */
@@ -700,6 +713,7 @@ function edit(original, copy = null) {
   $("#for").hidden = people.length === 0;
   setPlanPhoto(null);
   showPlaces(task?.place);
+  proofFields.fill(task, state.tags);
   syncStandard();
   $("#step-rows").replaceChildren(...(task?.steps ?? []).map(stepRow));
   $("#save").textContent = !original && state.settings?.lockNew ? "Save and lock" : "Save";
@@ -737,6 +751,7 @@ $("#plan").onclick = async () => {
   try {
     const plan = await api("POST", "plan", {
       description,
+      proofs: PROOFS,
       timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
       photo: planPhoto && new Uint8Array(await planPhoto.blob.arrayBuffer()).toBase64(),
     });
@@ -747,6 +762,7 @@ $("#plan").onclick = async () => {
       field("repeat").value = plan.repeat ?? "";
       field("due").value = plan.due ? localValue(new Date(plan.due)) : "";
       showPlaces(state.places?.find((p) => p.id === plan.placeId));
+      proofFields.fill({ ...plan, tag: state.tags?.find((t) => t.id === plan.tagId) }, state.tags);
       $("#step-rows").replaceChildren(...plan.steps.map(stepRow));
       syncStandard();
       showFields(true);
@@ -811,7 +827,10 @@ form.onsubmit = async (event) => {
   const title = field("title").value.trim();
   if (!title) return editorError("What needs doing?");
   if (field("proof").value === "place" && !field("placeId").value) return editorError("Pick where to be.");
+  const proof = proofFields.read();
+  if (proof.problem) return editorError(proof.problem);
   const body = {
+    ...proof.fields,
     id: editing?.id ?? crypto.randomUUID(),
     title,
     notes: field("notes").value.trim(),
@@ -867,6 +886,7 @@ $("#open-settings").onclick = () => {
   }
   $(".error", settingsForm).textContent = "";
   showPlaceList();
+  showTagList();
   void showInstall();
   $("#settings").showModal();
 };
@@ -976,6 +996,15 @@ function showPlaceList() {
     className: "quiet",
     textContent: "Remove",
     onclick: () => changePlaces("DELETE", `places/${p.id}`).catch((e) => ($(".error", settingsForm).textContent = e.message)),
+  }))));
+}
+function showTagList() {
+  $("#tags").replaceChildren(...(state.tags ?? []).map((t) => el("li", {}, el("span", { textContent: t.name }), el("button", {
+    type: "button",
+    className: "quiet",
+    textContent: "Remove",
+    ariaLabel: `Remove ${t.name}`,
+    onclick: () => changePlaces("DELETE", `tags/${t.id}`).then(showTagList).catch((e) => ($(".error", settingsForm).textContent = e.message)),
   }))));
 }
 async function changePlaces(method, path, body) {
@@ -1126,6 +1155,7 @@ document.addEventListener("visibilitychange", () => {
 navigator.serviceWorker?.addEventListener("message", () => void sync());
 navigator.serviceWorker?.register("/sw.js").then(showReminders, (e) => console.error("No offline use:", e));
 
+runTimers(render);
 await load();
 render();
 void sync();

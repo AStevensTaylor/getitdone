@@ -1,5 +1,7 @@
 // What the server sends, and what it will look like once the changes still on this phone have reached it.
 
+import { provenBy } from "./amounts";
+
 export type Proof = "none" | "photo" | "before_after" | "place" | "tag" | "health" | "timer";
 export type Repeat = "daily" | "weekdays" | "weekly" | "fortnightly" | "monthly";
 export type Size = "tiny" | "small" | "medium" | "large" | "huge";
@@ -20,14 +22,17 @@ export interface Place { id: string; name: string; lat?: number; lon?: number }
 export interface ExtraInput {
   persistent: boolean; partnerId: string | null; rotation: string[]; goal: { what: "steps" | "exercise" | "sleep"; amount: number } | null; minutes: number | null;
 }
+export interface Tag { id: string; name: string }
 export interface Extras extends ExtraInput {
-  tag: { id: string; name: string } | null; evidence: { text: string; verified: boolean; at: string } | null;
+  tag: Tag | null; evidence: { text: string; verified: boolean; at: string } | null;
 }
 export const NO_EXTRAS: Extras = { persistent: false, partnerId: null, rotation: [], goal: null, minutes: null, tag: null, evidence: null };
 export interface Task extends Extras {
   id: string; title: string; notes: string; due: string | null; firstDue: string | null; latestDue: string | null; repeat: Repeat | null;
   size: Size; proof: Proof; standard: string; place: Place | null; ownerId: string; creatorId: string;
   status: "open" | "done" | "missed" | "skipped"; opensAt: string | null; closedAt: string | null;
+  /** When its timer was started. */
+  timerAt?: string | null;
   locked: boolean; unlockAt: string | null; maxSnooze: number | null; strictness: string; cameraOnly: boolean;
   steps: Step[]; before: Photo | null; after: Photo | null; points: number; run: number; snoozed: number;
 }
@@ -36,12 +41,12 @@ export interface Settings {
   persist: "none" | "locked" | "all"; partnerId: string | null;
 }
 export interface State {
-  me: string; people: Array<{ id: string; name: string }>; settings: Settings; places: Place[];
+  me: string; people: Array<{ id: string; name: string }>; settings: Settings; places: Place[]; tags?: Tag[];
   open: Task[]; given: Task[]; closed: Task[]; problem: string | null;
 }
 export interface TaskBody extends Partial<ExtraInput> {
   id: string; title: string; notes: string; due: string | null; repeat: Repeat | null; size: Size; proof: Proof; standard: string;
-  placeId: string | null; ownerId: string; timeZone: string; steps: Array<Pick<Step, "id" | "title" | "needsPhoto" | "fromPhoto">>;
+  placeId: string | null; tagId?: string | null; ownerId: string; timeZone: string; steps: Array<Pick<Step, "id" | "title" | "needsPhoto" | "fromPhoto">>;
 }
 /** A change on its way to the server. */
 export interface Op {
@@ -68,11 +73,12 @@ function apply(view: State, op: Op): void {
   const [, id, action, sub, last] = op.path.split("/");
   const put = (t: Task) => (t.ownerId === view.me ? view.open : view.given).push(t);
   const placeOf = (placeId: string | null, was: Task | null) => (was?.place?.id === placeId ? was.place : (view.places.find((p) => p.id === placeId) ?? null));
+  const tagOf = (tagId: string | null | undefined, was: Task | null) => (was?.tag && (tagId === undefined || was.tag.id === tagId) ? was.tag : (view.tags?.find((t) => t.id === tagId) ?? null));
   if (!id) {
-    const { steps, timeZone: _, placeId, ...fields } = op.body as TaskBody;
+    const { steps, timeZone: _, placeId, tagId, ...fields } = op.body as TaskBody;
     const { lockNew, maxSnooze, strictness, cameraOnly } = view.settings;
     put({
-      ...NO_EXTRAS, ...fields, firstDue: fields.due, latestDue: null, place: placeOf(placeId, null), creatorId: view.me, status: "open", opensAt: null, closedAt: null,
+      ...NO_EXTRAS, ...fields, firstDue: fields.due, latestDue: null, place: placeOf(placeId, null), tag: tagOf(tagId, null), creatorId: view.me, status: "open", opensAt: null, closedAt: null,
       locked: lockNew, unlockAt: null, maxSnooze, strictness, cameraOnly, before: null, after: null, points: 0, run: 0, snoozed: 0,
       steps: steps.map((s) => ({ ...s, done: false, photo: null })),
     });
@@ -89,9 +95,9 @@ function apply(view: State, op: Op): void {
   const local = (): Photo => ({ id: op.id, source: op.photo!.source, verified: false, check: null, uri: op.photo!.uri });
   if (op.method === "DELETE") return leave();
   if (op.method === "PUT") {
-    const { steps, timeZone: _, placeId, ...fields } = op.body as TaskBody;
+    const { steps, timeZone: _, placeId, tagId, ...fields } = op.body as TaskBody;
     leave();
-    Object.assign(task, fields, { place: placeOf(placeId, task), steps: steps.map((s) => ({ done: false, photo: null, ...task.steps.find((was) => was.id === s.id), ...s })) });
+    Object.assign(task, fields, { place: placeOf(placeId, task), tag: tagOf(tagId, task), steps: steps.map((s) => ({ done: false, photo: null, ...task.steps.find((was) => was.id === s.id), ...s })) });
     put(task);
     return;
   }
@@ -100,7 +106,11 @@ function apply(view: State, op: Op): void {
   else if (step && last === "photo") step.photo = local();
   else if (step) step.done = (op.body as { done: boolean }).done;
   else if (action === "done" || action === "checkin") close("done");
-  else if (action === "skip") close("skipped");
+  else if (action === "timer") task.timerAt = (op.body as { running: boolean }).running ? new Date(op.at).toISOString() : null;
+  else if (action === "prove") {
+    task.evidence = { text: provenBy(task, (op.body as { value: string }).value), verified: false, at: new Date(op.at).toISOString() };
+    close("done");
+  } else if (action === "skip") close("skipped");
   else if (action === "snooze") task.due = (op.body as { until: string }).until;
   else if (action === "handback") leave();
   else if (action === "lock") Object.assign(task, { locked: true, unlockAt: null });

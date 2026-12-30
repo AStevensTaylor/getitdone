@@ -7,13 +7,14 @@ import { Camera } from "./Camera";
 import { api, change, sendPhoto, useData, type Shot } from "./data";
 import type { Proof, Repeat, Size, Step, Task, TaskBody } from "./model";
 import { AddPlace } from "./Places";
+import { ProofFields, readProof, type ProofDraft } from "./Proofs";
 import { Button, Choice, Field, Page, s, T, Tick } from "./ui";
 import { dueAgain, timeZone, when } from "./when";
 
 void DateTimePicker;
 
 type DraftStep = Pick<Step, "id" | "title" | "needsPhoto" | "fromPhoto">;
-interface Draft { title: string; notes: string; due: string | null; repeat: Repeat | null; size: Size; proof: Proof; standard: string; placeId: string | null; ownerId: string; steps: DraftStep[] }
+interface Draft extends ProofDraft { title: string; notes: string; due: string | null; repeat: Repeat | null; size: Size; proof: Proof; standard: string; placeId: string | null; ownerId: string; steps: DraftStep[] }
 type Plan = Omit<Draft, "ownerId" | "steps"> & { steps: Array<Omit<DraftStep, "id">> };
 
 function pickDue(from: string | null, done: (iso: string) => void) {
@@ -38,12 +39,13 @@ export function Editor({ task, copy, onClose }: { task: Task | null; copy: Task 
   const me = state!.me;
   const blank: Draft = { title: "", notes: "", due: null, repeat: null, size: "small", proof: "none", standard: "", placeId: null, ownerId: me, steps: [] };
   const [draft, setDraft] = useState<Draft | null>(() => {
-    if (task) return { ...task, placeId: task.place?.id ?? null };
+    if (task) return { ...task, placeId: task.place?.id ?? null, tagId: task.tag?.id ?? null };
     if (!copy) return null;
     return {
       ...copy, due: dueAgain(copy.due, copy.repeat), steps: copy.steps.map((x) => ({ id: Crypto.randomUUID(), title: x.title, needsPhoto: x.needsPhoto, fromPhoto: false })),
       // A place that someone else saved can only be used in their tasks
       placeId: state!.places.find((p) => p.id === copy.place?.id)?.id ?? null,
+      tagId: state!.tags?.find((t) => t.id === copy.tag?.id)?.id ?? null,
     };
   });
   const [words, setWords] = useState("");
@@ -59,7 +61,7 @@ export function Editor({ task, copy, onClose }: { task: Task | null; copy: Task 
     setBusy(true);
     setError("");
     try {
-      const p = await api<Plan>("POST", "plan", { description: words.trim(), timeZone: timeZone(), photo: photo ? await new File(photo.uri).base64() : null });
+      const p = await api<Plan>("POST", "plan", { description: words.trim(), proofs: ["tag", "health", "timer"], timeZone: timeZone(), photo: photo ? await new File(photo.uri).base64() : null });
       setDraft({ ...blank, ...p, steps: p.steps.map((x) => ({ ...x, id: Crypto.randomUUID() })) });
     } catch (e) {
       setError((e as Error).message);
@@ -102,6 +104,8 @@ export function Editor({ task, copy, onClose }: { task: Task | null; copy: Task 
     if (!title) return setError("What needs doing?");
     if (draft.repeat && !draft.due) return setError("Pick when it's first due, so it can repeat from then.");
     if (draft.proof === "place" && !draft.placeId) return setError("Pick where to be.");
+    const proof = readProof(draft.proof, draft);
+    if ("problem" in proof) return setError(proof.problem);
     // A step that now asks for different proof is a new one, as its old photo doesn't answer it
     const steps = draft.steps.filter((x) => x.title.trim()).map((x) => {
       const was = task?.steps.find((o) => o.id === x.id);
@@ -110,7 +114,7 @@ export function Editor({ task, copy, onClose }: { task: Task | null; copy: Task 
     });
     const body: TaskBody = {
       id: task?.id ?? Crypto.randomUUID(), title, notes: draft.notes.trim(), due: draft.due, repeat: draft.repeat, size: draft.size, proof: draft.proof,
-      standard: draft.standard.trim(), placeId: draft.proof === "place" ? draft.placeId : null, ownerId: draft.ownerId, timeZone: timeZone(), steps,
+      standard: draft.standard.trim(), placeId: draft.proof === "place" ? draft.placeId : null, ownerId: draft.ownerId, timeZone: timeZone(), steps, ...proof.fields,
     };
     change(body, task ? "PUT" : "POST", task ? `tasks/${task.id}` : "tasks", body);
     onClose();
@@ -135,7 +139,7 @@ export function Editor({ task, copy, onClose }: { task: Task | null; copy: Task 
       </View>
       <Choice<Repeat | null> label="Repeats" value={draft.repeat} onChange={(repeat) => set({ repeat })} options={[[null, "Just once"], ["daily", "Every day"], ["weekdays", "Weekdays"], ["weekly", "Every week"], ["fortnightly", "Every two weeks"], ["monthly", "Every month"]]} />
       <Choice<Size> label="How big is it?" value={draft.size} onChange={(size) => set({ size })} options={[["tiny", "Tiny, 10"], ["small", "Small, 20"], ["medium", "Medium, 30"], ["large", "Large, 50"], ["huge", "Huge, 80"]]} />
-      <Choice<Proof> label="How is it checked?" value={draft.proof} onChange={(proof) => set({ proof })} options={[["none", "I tick it off"], ["photo", "A photo when it's done"], ["before_after", "Before and after photos"], ["place", "Being there"]]} />
+      <Choice<Proof> label="How is it checked?" value={draft.proof} onChange={(proof) => set({ proof })} options={[["none", "I tick it off"], ["photo", "A photo when it's done"], ["before_after", "Before and after photos"], ["place", "Being there"], ["timer", "Staying on it for a set time"], ["tag", "Tapping an NFC tag"], ["health", "Steps, exercise or sleep"]]} />
       {(draft.proof === "photo" || draft.proof === "before_after") && <Field label="What must the photo show?" value={draft.standard} onChangeText={(standard) => set({ standard })} multiline maxLength={500} />}
       {draft.proof === "place" && (
         <View>
@@ -143,6 +147,7 @@ export function Editor({ task, copy, onClose }: { task: Task | null; copy: Task 
           <View style={{ alignItems: "flex-start", marginBottom: 16 }}><Button label="Add a place" onPress={() => setAdding(true)} /></View>
         </View>
       )}
+      <ProofFields key={draft.proof} proof={draft.proof} draft={draft} own={task?.tag ?? null} tags={state!.tags ?? []} set={set} />
       <T kind="soft">Steps. Tick "Photo" for steps you want checked.</T>
       {draft.steps.map((x, i) => (
         <View key={x.id} style={{ marginTop: 10 }}>

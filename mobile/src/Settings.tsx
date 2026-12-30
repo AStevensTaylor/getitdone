@@ -3,6 +3,7 @@ import { Linking, View } from "react-native";
 import { api, setState, useData, verification } from "./data";
 import type { Settings as Values, State } from "./model";
 import { AddPlace } from "./Places";
+import { TagList } from "./Proofs";
 import { Button, Choice, Page, s, T, Tick } from "./ui";
 
 export function Settings({ onClose, onServer }: { onClose: () => void; onServer: () => void }) {
@@ -51,6 +52,7 @@ export function Settings({ onClose, onServer }: { onClose: () => void; onServer:
         </View>
       ))}
       <View style={{ alignItems: "flex-start" }}><Button label="Add a place" onPress={() => setAdding(true)} /></View>
+      <TagList tags={state!.tags ?? []} busy={busy} onRemove={(t) => void work(async () => setState(await api<State>("DELETE", `tags/${t.id}`)))} />
       <T kind="heading">This phone</T>
       <T kind="soft">{ok ? "Verified: photos are signed in this phone's secure hardware." : `Not verified${why ? `: ${why}` : " yet."}`}</T>
       <T kind="soft">{`Server: ${server}`}</T>

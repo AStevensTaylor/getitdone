@@ -64,3 +64,22 @@ test("a description becomes a whole task, with the model's day and time in the p
   assert.deepEqual(plan, { title: "Deep clean the kitchen", notes: "", repeat: "weekly", due: "2026-07-05T18:00:00.000Z", proof: "before_after", standard: "The oven is clean", size: "large", steps: [{ title: "Soak the racks", needsPhoto: true, fromPhoto: false }], placeId: null });
   assert.match(requests[0].body.messages[1].content[0].text, /Wednesday 2026-07-01 \(today\)[^]*Sunday 2026-07-05[^]*<time_now>11:00</);
 });
+
+test("a plan can use a timer, a health goal or a saved tag, but only for an app that knows them", async (t) => {
+  const answer = { seen: "", title: "Job", notes: "", repeat: "no", due_date: "", due_time: "", place: "", size: "small", proof: "none", standard: "", steps: [], tag: "", goal: "none", goal_amount: 0, timer_minutes: 0 };
+  const plan = async (over: object, proofs: Array<"tag" | "health" | "timer"> = ["tag", "health", "timer"]) => {
+    const { requests, vision } = await model(t, [JSON.stringify({ ...answer, ...over })]);
+    const made = await vision.plan("job", "UTC", { detail: "normal", photos: "normal" }, [{ id: "p", name: "Gym", lat: 1, lon: 2 }], null, undefined, { proofs, tags: [{ id: "t", name: "Pill box" }] });
+    return { asked: JSON.stringify(requests[0].body), got: [made.proof, made.tagId, made.goal, made.minutes, made.placeId] };
+  };
+  const timer = await plan({ timer_minutes: 25, proof: "photo", standard: "A desk" });
+  assert.deepEqual(timer.got, ["timer", null, null, 25, null]);
+  assert.match(timer.asked, /<saved_tags>Pill box</);
+  assert.deepEqual((await plan({ goal: "steps", goal_amount: 8000 })).got, ["health", null, { what: "steps", amount: 8000 }, null, null]);
+  assert.deepEqual((await plan({ tag: "pill box" })).got, ["tag", "t", null, null, null]);
+  assert.deepEqual((await plan({ place: "Gym", timer_minutes: 45 })).got, ["place", null, null, null, "p"]);
+  assert.deepEqual((await plan({ tag: "Bin", goal: "steps", timer_minutes: 5000 })).got, ["none", null, null, null, null]);
+  const older = await plan({ timer_minutes: 25 }, []);
+  assert.deepEqual(older.got, ["none", undefined, undefined, undefined, null]);
+  assert.doesNotMatch(older.asked, /timer|Pill box/);
+});
