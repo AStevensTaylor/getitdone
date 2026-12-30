@@ -1,0 +1,10 @@
+<!-- The same as in src/ui.tsx -->
+<resources>
+  <color name="widget_bg">#171411</color>
+  <color name="widget_ink">#f1ece5</color>
+  <color name="widget_soft">#aaa095</color>
+  <color name="widget_line">#3a342d</color>
+  <color name="widget_accent">#f0a04b</color>
+  <color name="widget_on_accent">#231300</color>
+  <color name="widget_bad">#ff9c92</color>
+</resources>

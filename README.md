@@ -21,6 +21,7 @@ A to-do list that checks your work. One small server holds your tasks and photos
 - **Works offline**: carry on without a connection, photos included. Changes go out when you're back.
 - **Rewards**: spend the points you've earned on treats you set yourself, or offer some to others.
 - **Hard to keep putting off**: tasks can keep reminding you until they're done, putting one off again asks what's in the way, and a weekly review shows what's stuck.
+- **Share to it**: send text from another app, or a picture on Android, and it becomes a task.
 - **Reminders**: a notification when something is due, when you're given a task, or when a slow photo check finishes.
 
 ## Run it
@@ -83,6 +84,7 @@ Use `tailscale_user`, not `tailscale_login`, which leaves out the domain and so 
 - **Reminders set on the phone**, which arrive on time without a push service.
 - **Photos signed by the phone's secure hardware.** The key can't be copied off the phone, and the server checks with Google's certificates that it was made there, by your build of the app. Those photos are labelled "verified phone".
 - **Fake locations are refused** when checking in.
+- **A home screen widget** with your next tasks, what's left today and a button to add one. "Show task names on the widget" in Settings turns the names off.
 
 You build it yourself, so that it's signed with your own key. You need the Android SDK and JDK 17:
 
@@ -103,6 +105,12 @@ Copy `app/build/outputs/apk/release/app-release.apk` to `getitdone.apk` in the s
 For verified photos, give the server the SHA-256 fingerprint of your key's certificate, which `keytool -list -v` prints, as `ANDROID_APP_CERT`. Without it, everything else still works.
 
 News from other people, such as being given a task or asked to unlock one, comes when the app next syncs. With the app closed that's every 15 minutes at best, so the web app's reminders are quicker. If you use both on one phone, everything is announced twice.
+
+## Sharing to the app
+
+Choose GetItDone in another app's share menu. The Android app takes text or one picture, which becomes the photo of how it looks now, and starts planning. You check the plan before it's saved. The installed web app takes text only, on Android, and waits for you to choose "Plan it".
+
+Links that start with `getitdone://` open a page in the Android app: `getitdone://add`, or `getitdone://task/` and a task's id. They can't change anything.
 
 ## The vision model
 
@@ -226,4 +234,4 @@ npm test
 npm run check   # types
 ```
 
-`server/schedule.ts` works out due dates, `store.ts` keeps the data, `checker.ts` runs the photo queue, `vision.ts` talks to the model, `now.ts` picks what to do now, `busy.ts` plans around a calendar, `identity.ts` tells who is asking, `notify.ts` sends reminders and `app.ts` is the API. The client is plain JavaScript in `public/`, with no build step. The Android app in `mobile/` is React Native with Expo, and its Kotlin module `device-key` signs the photos. In the web app, `outbox.js` holds changes until the server has them, and `sw.js` makes it work offline.
+`server/schedule.ts` works out due dates, `store.ts` keeps the data, `checker.ts` runs the photo queue, `vision.ts` talks to the model, `now.ts` picks what to do now, `busy.ts` plans around a calendar, `identity.ts` tells who is asking, `notify.ts` sends reminders and `app.ts` is the API. The client is plain JavaScript in `public/`, with no build step. The Android app in `mobile/` is React Native with Expo, and its Kotlin modules are `device-key`, which signs the photos, `proofs`, which reads tags and health data, `incoming`, which takes what's shared, and `widget`, which draws the home screen widget. In the web app, `outbox.js` holds changes until the server has them, and `sw.js` makes it work offline.

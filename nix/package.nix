@@ -22,8 +22,9 @@ in
         ../public
         ../assets
         ../test
-        # A test compares it with the server's
+        # Tests compare these with their counterparts
         ../mobile/src/nag.ts
+        ../mobile/src/choose.ts
       ];
     };
 

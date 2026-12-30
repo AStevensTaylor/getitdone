@@ -6,9 +6,11 @@ import { setPhoneCalendar, usePhoneCalendar } from "./phone-calendar";
 import { AddPlace } from "./Places";
 import { TagList } from "./Proofs";
 import { Button, Choice, Page, s, T, Tick } from "./ui";
+import { setWidgetNames, widgetNames } from "./widget";
 
 export function Settings({ onClose, onServer }: { onClose: () => void; onServer: () => void }) {
-  const { state, server } = useData();
+  const { state, server, view } = useData();
+  const [names, setNames] = useState(widgetNames);
   const [v, setV] = useState<Values>(state!.settings);
   const [adding, setAdding] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -61,6 +63,7 @@ export function Settings({ onClose, onServer }: { onClose: () => void; onServer:
       <T kind="heading">This phone</T>
       <Tick label="Use this phone's calendar" checked={phoneCalendar} disabled={busy} onChange={(on) => void work(() => setPhoneCalendar(on))} />
       <T kind="soft" style={{ marginBottom: 10 }}>Shows your events on the Calendar page, and plans new tasks around them. Your server only learns when you're busy, never what with.</T>
+      <Tick label="Show task names on the widget" checked={names} onChange={(show) => { setNames(show); setWidgetNames(show, view); }} />
       <T kind="soft">{ok ? "Verified: photos are signed in this phone's secure hardware." : `Not verified${why ? `: ${why}` : " yet."}`}</T>
       <T kind="soft">{`Server: ${server}`}</T>
       <View style={{ alignItems: "flex-start", marginTop: 8 }}><Button label="Change server" onPress={onServer} /></View>

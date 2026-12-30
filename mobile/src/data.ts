@@ -11,6 +11,7 @@ import { withChanges, type Op, type Problem, type Source, type State, type Task 
 import { tellNews } from "./news";
 import { remind } from "./reminders";
 import { timeZone } from "./when";
+import { showOnWidget } from "./widget";
 
 const load = <T>(key: string, fallback: T): T => {
   const text = kv.getItemSync(key);
@@ -33,6 +34,7 @@ export interface Snapshot {
 let ops = load<Op[]>("ops", []);
 let now: Snapshot = make({ server: load("server", ""), state: load("state", null), problems: load("problems", []), offline: false, error: null });
 const listeners = new Set<() => void>();
+showOnWidget(now.view);
 
 function make(s: Omit<Snapshot, "view" | "waiting">): Snapshot {
   const mine = ops.filter((o) => o.me === s.state?.me);
@@ -42,6 +44,7 @@ function update(part: Partial<Omit<Snapshot, "view" | "waiting">>) {
   now = make({ ...now, ...part });
   for (const key of ["server", "state", "problems"] as const) if (key in part) save(key, part[key]);
   for (const l of listeners) l();
+  showOnWidget(now.view);
 }
 export const snapshot = () => now;
 export const useData = () => useSyncExternalStore((l) => (listeners.add(l), () => void listeners.delete(l)), snapshot);

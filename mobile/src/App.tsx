@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ComponentRef } from "react";
-import { AccessibilityInfo, AppState, RefreshControl, ScrollView, View } from "react-native";
+import { AppState, RefreshControl, ScrollView, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { startBackgroundSync } from "./background";
 import { Calendar } from "./Calendar";
@@ -7,6 +7,7 @@ import { Camera } from "./Camera";
 import { Card, ClosedRow, type Actions } from "./Card";
 import { connect, dismissProblems, sendPhoto, sync, useData } from "./data";
 import { Editor } from "./Editor";
+import { Spot, useStarts, useWaitingShare } from "./Incoming";
 import { photoProof, time, type Task } from "./model";
 import { OthersTurnCard, PartnerCard } from "./People";
 import { Now } from "./Now";
@@ -33,6 +34,7 @@ function Main() {
 function Connect({ onDone }: { onDone: () => void }) {
   const c = useTheme();
   const { server } = useData();
+  const shared = useWaitingShare();
   const [address, setAddress] = useState(server);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -51,6 +53,7 @@ function Connect({ onDone }: { onDone: () => void }) {
     <SafeAreaView style={{ flex: 1, backgroundColor: c.bg, padding: 20 }}>
       <T kind="title" style={{ marginTop: 40, marginBottom: 8 }}>GetItDone</T>
       <T style={{ marginBottom: 20 }}>Turn on Tailscale, then enter the address you open the app at in a browser.</T>
+      {shared && <T style={{ marginBottom: 20 }}>What you shared is kept, and opens once you're connected.</T>}
       <Field label="Address" value={address} onChangeText={setAddress} autoCapitalize="none" autoCorrect={false} keyboardType="url" placeholder="todo.example.ts.net" onSubmitEditing={() => void go()} />
       <Button kind="primary" label="Connect" busy={busy} disabled={!address.trim()} onPress={() => void go()} />
       {!!error && <T kind="error" style={{ marginTop: 12 }}>{error}</T>}
@@ -60,7 +63,6 @@ function Connect({ onDone }: { onDone: () => void }) {
 
 const beingChecked = (t: Task) => (photoProof(t) && [t.before, t.after].some((p) => p && !p.check && !p.uri)) || t.steps.some((x) => x.photo && !x.photo.check && !x.photo.uri);
 
-type ViewRef = ComponentRef<typeof View>;
 function Home({ onServer }: { onServer: () => void }) {
   const c = useTheme();
   const { view, state, waiting, offline, problems, error } = useData();
@@ -71,18 +73,7 @@ function Home({ onServer }: { onServer: () => void }) {
   const [refreshing, setRefreshing] = useState(false);
   const [photoError, setPhotoError] = useState("");
   const [, tick] = useState(0);
-  const list = useRef<ComponentRef<typeof ScrollView>>(null), content = useRef<ViewRef>(null), cards = useRef(new Map<string, ViewRef>());
-  const [shown, setShown] = useState("");
-  /** Go to a task's card. */
-  const show = (id: string) => {
-    setPage(null);
-    setShown(id);
-    const card = cards.current.get(id);
-    if (!card || !content.current) return;
-    card.measureLayout(content.current, (_x, y) => list.current?.scrollTo({ y: y - 12, animated: true }));
-    // Once the page over the list has gone
-    setTimeout(() => AccessibilityInfo.sendAccessibilityEvent(card, "focus"), 600);
-  };
+  const list = useRef<ComponentRef<typeof ScrollView>>(null), content = useRef<ComponentRef<typeof View>>(null);
 
   const checking = [...state!.open, ...state!.given].some(beingChecked);
   const pause = offline ? 20_000 : checking ? (state!.problem ? 30_000 : 3_000) : 60_000;
@@ -105,6 +96,17 @@ function Home({ onServer }: { onServer: () => void }) {
 
   const actions = useMemo<Actions>(() => ({ edit: setEditing, duplicate: setCopying, take: (task, slot, title) => setShot({ task, slot, title }) }), []);
   const { open, given, closed, counting = [], turns = [] } = view!;
+  const { starts, close, goTo, target, gone, dismiss } = useStarts({
+    cameraOnly: state!.settings.cameraOnly,
+    adding: page === "add",
+    has: (id) => [...open, ...given].some((t) => t.id === id),
+    onTask: () => setPage((p) => (p === "add" ? p : null)),
+  });
+  /** Close the page over the list, and go to a task's card. */
+  const show = (id: string) => {
+    setPage(null);
+    goTo(id);
+  };
   const now = Date.now(), tonight = startOfDay(1);
   const groups: Array<[string, Task[]]> = [
     ["Overdue", open.filter((t) => time(t.due) < now)],
@@ -127,6 +129,12 @@ function Home({ onServer }: { onServer: () => void }) {
           </View>
         )}
         {!!(error || photoError) && <View style={[s.banner, { backgroundColor: c.wait }]}><T>{error || photoError}</T></View>}
+        {gone && (
+          <View style={[s.banner, { backgroundColor: c.wait }]}>
+            <T>That task isn't on your list any more.</T>
+            <View style={{ alignItems: "flex-start" }}><Button label="OK" onPress={dismiss} /></View>
+          </View>
+        )}
         {problems.length > 0 && (
           <View style={[s.banner, { backgroundColor: c.wait }]}>
             <T>These changes couldn't be saved:</T>
@@ -150,11 +158,7 @@ function Home({ onServer }: { onServer: () => void }) {
         {groups.map(([name, tasks]) => tasks.length > 0 && (
           <View key={name}>
             <T kind="heading">{name}</T>
-            {tasks.map((t) => (
-              <View key={t.id} collapsable={false} ref={(v) => { if (v) cards.current.set(t.id, v); else cards.current.delete(t.id); }} style={shown === t.id && { borderLeftWidth: 4, borderColor: c.accent, paddingLeft: 8 }}>
-                <Card task={t} actions={actions} />
-              </View>
-            ))}
+            {tasks.map((t) => <Spot key={t.id} wanted={target?.taskId === t.id ? target.id : null} list={list} content={content}><Card task={t} actions={actions} /></Spot>)}
           </View>
         ))}
         {counting.length > 0 && <T kind="heading">People counting on you</T>}
@@ -176,6 +180,7 @@ function Home({ onServer }: { onServer: () => void }) {
       {page === "now" && <Now onClose={() => setPage(null)} onShow={show} />}
       {page === "calendar" && <Calendar onClose={() => setPage(null)} onShow={show} />}
       {(page === "add" || editing || copying) && <Editor task={editing} copy={copying} onClose={() => { setPage(null); setEditing(null); setCopying(null); }} />}
+      {starts.map((x) => <Editor key={x.id} task={null} copy={null} start={x} onClose={() => close(x.id)} />)}
       {shot && (
         <Camera
           title={shot.title}

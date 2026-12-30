@@ -757,7 +757,10 @@ function edit(original, copy = null) {
 $("#by-hand").onclick = () => {
   editorError();
   // What they've written already is a start
-  field("title").value = field("description").value.trim().slice(0, 120);
+  const words = field("description").value.trim();
+  field("title").value = words.split("\n")[0].slice(0, 120);
+  // What doesn't fit in the title goes in the notes
+  if (words.length > 120 || words.includes("\n")) field("notes").value = words.slice(0, 1000);
   showFields(true);
   field("title").focus();
 };
@@ -1217,6 +1220,26 @@ async function showReminders() {
   };
 }
 
+// ---- Sharing ----
+
+/**
+ * Text shared from another app on the phone comes in the address (see the manifest). It only fills in the dialog, and
+ * planning isn't started, as any web page can link here.
+ */
+async function openShared() {
+  const params = new URLSearchParams(location.search);
+  const parts = ["title", "text", "url"].map((name) => params.get(name)?.trim() ?? "");
+  const words = parts.filter((p, i) => p && !parts.some((other, j) => j !== i && other.includes(p) && (other !== p || j < i))).join("\n");
+  if (!words) return;
+  // So that reloading doesn't open it again
+  history.replaceState(null, "", "/");
+  // On a new device, who this is isn't known yet
+  if (!state.me) await sync();
+  edit(null);
+  field("description").value = words.slice(0, 2000).replace(/[\uD800-\uDBFF]$/, "");
+  if (words.length > 2000) editorError("That was too long, so only the first 2,000 characters are here.");
+}
+
 // ---- Start ----
 
 window.addEventListener("online", () => void sync());
@@ -1236,3 +1259,4 @@ if (location.hash === "#review") {
   history.replaceState(null, "", "/");
   void openReview();
 }
+void openShared();
