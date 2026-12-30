@@ -42,13 +42,13 @@ std::string keep(IWICImagingFactory *factory, IWICBitmapSource *picture, const s
   check_hresult(picture->GetSize(&width, &height));
   const double scale = std::min(1.0, static_cast<double>(longSide) / std::max(width, height));
   const UINT w = std::max(1u, static_cast<UINT>(width * scale)), h = std::max(1u, static_cast<UINT>(height * scale));
-  com_ptr<IWICBitmapScaler> small;
-  check_hresult(factory->CreateBitmapScaler(small.put()));
-  check_hresult(small->Initialize(picture, w, h, WICBitmapInterpolationModeFant));
+  com_ptr<IWICBitmapScaler> scaled;
+  check_hresult(factory->CreateBitmapScaler(scaled.put()));
+  check_hresult(scaled->Initialize(picture, w, h, WICBitmapInterpolationModeFant));
   // JPEG has no transparency: put it on white
   com_ptr<IWICFormatConverter> pixels;
   check_hresult(factory->CreateFormatConverter(pixels.put()));
-  check_hresult(pixels->Initialize(small.get(), GUID_WICPixelFormat32bppPBGRA, WICBitmapDitherTypeNone, nullptr, 0, WICBitmapPaletteTypeCustom));
+  check_hresult(pixels->Initialize(scaled.get(), GUID_WICPixelFormat32bppPBGRA, WICBitmapDitherTypeNone, nullptr, 0, WICBitmapPaletteTypeCustom));
   std::vector<BYTE> in(static_cast<size_t>(w) * h * 4), out(static_cast<size_t>(w) * h * 3);
   check_hresult(pixels->CopyPixels(nullptr, w * 4, static_cast<UINT>(in.size()), in.data()));
   for (size_t i = 0; i < static_cast<size_t>(w) * h; i++) {
