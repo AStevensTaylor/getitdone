@@ -9,7 +9,7 @@ import { NO_EXTRAS, withExtras, type ExtraInput, type Extras, type Tag } from ".
 import type { CheckIn, Place } from "./place.ts";
 import type { Signature, Source } from "./signature.ts";
 import { nextTurn } from "./people.ts";
-import { graceMs, nextDue, type Repeat } from "./schedule.ts";
+import { dueBetween, graceMs, nextDue, type Repeat } from "./schedule.ts";
 import { pointsFor, summarise, type Result, type Size, type Stats } from "./stats.ts";
 import { Settings, type TaskRules } from "./settings.ts";
 import { Shop, SHOP_SCHEMA } from "./shop.ts";
@@ -499,6 +499,15 @@ export class Store {
       limits.push(Date.parse(nextDue(s.start, s.timeZone, s.repeat, Date.parse(task.firstDue))) - 60_000);
     }
     return limits.length ? new Date(Math.min(...limits)).toISOString() : null;
+  }
+
+  /** When the runs after this one are due, over the next four weeks, for the calendar of whoever has it. */
+  upcoming(task: Task): string[] {
+    if (task.status !== "open" || !task.seriesId || !task.due) return [];
+    const s = this.#db.prepare("SELECT start, timeZone, repeat FROM series WHERE id = ?").get(task.seriesId) as { start: string; timeZone: string; repeat: Repeat };
+    const runs = dueBetween(s.start, s.timeZone, s.repeat, Math.max(Date.parse(task.due), this.#now()), this.#now() + 29 * 24 * 3_600_000);
+    // Only their own turns, if everyone does theirs
+    return runs.filter((_, n) => (n + 1) % (task.rotation.length || 1) === 0);
   }
 
   /** Put an open task off, this time only: a repeating one keeps its rhythm. */

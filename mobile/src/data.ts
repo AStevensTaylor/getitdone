@@ -62,7 +62,7 @@ export async function api<T>(method: string, path: string, body?: unknown, heade
   let res: Response, data: unknown;
   const slow = path === "plan" || path.endsWith("breakdown");
   const stop = new AbortController();
-  const timer = setTimeout(() => stop.abort(), slow ? SLOW : QUICK);
+  const timer = setTimeout(() => stop.abort(), slow ? SLOW : path === "now" ? 25_000 : QUICK);
   try {
     res = await fetch(`${now.server}/api/${path}`, {
       method,

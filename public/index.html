@@ -27,6 +27,10 @@
   <ul></ul>
   <button type="button">OK</button>
 </div>
+<div id="top" hidden>
+  <button type="button" id="what-now">What should I do now?</button>
+  <button type="button" id="open-calendar">Calendar</button>
+</div>
 <main id="main"></main>
 
 <footer id="footer" hidden>
@@ -112,6 +116,59 @@
     </div>
     </div>
   </form>
+</dialog>
+
+<dialog id="now" aria-labelledby="now-title">
+  <h2 id="now-title">What should I do now?</h2>
+  <form method="dialog">
+    <fieldset>
+      <legend>How long have you got?</legend>
+      <div class="options">
+        <label class="choice"><input type="radio" name="minutes" value="10"> <span>10 minutes</span></label>
+        <label class="choice"><input type="radio" name="minutes" value="20"> <span>20 minutes</span></label>
+        <label class="choice"><input type="radio" name="minutes" value="60"> <span>An hour</span></label>
+        <label class="choice"><input type="radio" name="minutes" value="180"> <span>Longer</span></label>
+      </div>
+    </fieldset>
+    <fieldset>
+      <legend>How are you feeling?</legend>
+      <div class="options">
+        <label class="choice"><input type="radio" name="energy" value="tired"> <span>Tired</span></label>
+        <label class="choice"><input type="radio" name="energy" value="normal"> <span>Normal</span></label>
+        <label class="choice"><input type="radio" name="energy" value="full"> <span>Full of energy</span></label>
+      </div>
+    </fieldset>
+    <label>Or say it in your own words
+      <textarea name="note" maxlength="500" rows="2" placeholder="20 minutes and I'm tired, not at home"></textarea>
+    </label>
+    <div class="actions">
+      <button type="button" class="cancel">Cancel</button>
+      <button class="primary ask">Choose for me</button>
+    </div>
+  </form>
+  <div class="answer" hidden>
+    <h3 tabindex="-1"></h3>
+    <p class="why"></p>
+    <p class="first"><b>Start with:</b> <span></span></p>
+    <p class="unread soft">What you wrote couldn't be read this time, so this goes by the due times and what you picked.</p>
+    <div class="actions">
+      <button type="button" class="cancel">Close</button>
+      <button type="button" class="other">Something else</button>
+      <button type="button" class="again">Go through them again</button>
+      <button type="button" class="primary do">Do this one</button>
+    </div>
+  </div>
+</dialog>
+
+<dialog id="calendar" aria-labelledby="calendar-title">
+  <h2 id="calendar-title">Calendar</h2>
+  <div class="strip">
+    <button type="button" class="quiet earlier" aria-label="Week before">‹</button>
+    <div class="week"></div>
+    <button type="button" class="quiet later" aria-label="Week after">›</button>
+  </div>
+  <div class="agenda"></div>
+  <div class="actions"><button type="button" class="cancel">Close</button></div>
 </dialog>
 
 <dialog id="stats" aria-labelledby="stats-title">

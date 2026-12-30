@@ -7,6 +7,7 @@ import { Camera } from "./Camera";
 import { api, change, sendPhoto, useData, type Shot } from "./data";
 import type { Proof, Repeat, Size, Step, Task, TaskBody } from "./model";
 import { peopleBody, PeopleFields } from "./People";
+import { busyTimes } from "./phone-calendar";
 import { AddPlace } from "./Places";
 import { Button, Choice, Field, Page, s, T, Tick } from "./ui";
 import { dueAgain, timeZone, when } from "./when";
@@ -15,7 +16,7 @@ void DateTimePicker;
 
 type DraftStep = Pick<Step, "id" | "title" | "needsPhoto" | "fromPhoto">;
 interface Draft { title: string; notes: string; due: string | null; repeat: Repeat | null; size: Size; proof: Proof; standard: string; placeId: string | null; ownerId: string; partnerId: string | null; rotation: string[]; steps: DraftStep[] }
-type Plan = Omit<Draft, "ownerId" | "partnerId" | "rotation" | "steps"> & { steps: Array<Omit<DraftStep, "id">> };
+type Plan = Omit<Draft, "ownerId" | "partnerId" | "rotation" | "steps"> & { steps: Array<Omit<DraftStep, "id">>; movedFrom?: string };
 
 function pickDue(from: string | null, done: (iso: string) => void) {
   const start = from ? new Date(from) : new Date(new Date().setHours(18, 0, 0, 0));
@@ -53,6 +54,8 @@ export function Editor({ task, copy, onClose }: { task: Task | null; copy: Task 
   const [adding, setAdding] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  /** The due time the planner chose, and the one it moved from because of the phone's calendar. */
+  const [moved, setMoved] = useState<{ from: string; to: string } | null>(null);
   const set = (part: Partial<Draft>) => setDraft((d) => ({ ...(d ?? blank), ...part }));
 
   const plan = async () => {
@@ -60,7 +63,8 @@ export function Editor({ task, copy, onClose }: { task: Task | null; copy: Task 
     setBusy(true);
     setError("");
     try {
-      const p = await api<Plan>("POST", "plan", { description: words.trim(), timeZone: timeZone(), photo: photo ? await new File(photo.uri).base64() : null });
+      const p = await api<Plan>("POST", "plan", { description: words.trim(), timeZone: timeZone(), photo: photo ? await new File(photo.uri).base64() : null, busy: await busyTimes() });
+      setMoved(p.movedFrom && p.due ? { from: p.movedFrom, to: p.due } : null);
       setDraft({ ...blank, ...p, steps: p.steps.map((x) => ({ ...x, id: Crypto.randomUUID() })) });
     } catch (e) {
       setError((e as Error).message);
@@ -133,6 +137,7 @@ export function Editor({ task, copy, onClose }: { task: Task | null; copy: Task 
           <Button label={draft.due ? when(draft.due) : "Pick a time"} onPress={() => pickDue(draft.due, (due) => set({ due }))} />
           {draft.due && <Button kind="quiet" label="Clear" onPress={() => set({ due: null })} />}
         </View>
+        {moved && draft.due === moved.to && <T kind="soft">{`You're busy ${when(moved.from)}, so it's planned around that.`}</T>}
       </View>
       <Choice<Repeat | null> label="Repeats" value={draft.repeat} onChange={(repeat) => set({ repeat })} options={[[null, "Just once"], ["daily", "Every day"], ["weekdays", "Weekdays"], ["weekly", "Every week"], ["fortnightly", "Every two weeks"], ["monthly", "Every month"]]} />
       <PeopleFields draft={draft} onChange={set} />

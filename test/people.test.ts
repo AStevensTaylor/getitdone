@@ -371,3 +371,10 @@ test("a late skip or edit of a missed run leaves the turn alone", async (t) => {
   assert.equal((await other.alice("PUT", `tasks/${other.next.id}`, input({ title: "New", due: other.next.due, repeat: "daily", ownerId: other.ids.alice }))).status, 200);
   assert.equal(run(other.store, other.id).ownerId, other.ids.bob);
 });
+
+test("the calendar only has someone's own turns", async (t) => {
+  const { store } = clockStore(t, "2026-03-02T08:00:00Z");
+  const bob = store.signIn("bob@example.com", "Bob").id;
+  const task = store.add(input({ due: "2026-03-02T18:00:00.000Z", repeat: "weekly", rotation: [store.me, bob], timeZone: "UTC" }));
+  assert.deepEqual(store.upcoming(task), ["2026-03-16T18:00:00.000Z", "2026-03-30T18:00:00.000Z"]);
+});
