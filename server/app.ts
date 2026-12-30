@@ -7,16 +7,17 @@ import { join } from "node:path";
 import { z } from "zod";
 import { Busy } from "./busy.ts";
 import type { Checker } from "./checker.ts";
-import { ExtraInput } from "./extras.ts";
+import { ExtraInput, type Tag } from "./extras.ts";
 import { identify, type AuthMode } from "./identity.ts";
 import { isPushEndpoint, type Notifier, type Push } from "./notify.ts";
-import { isSigned, SOURCES, type Signature, type Source } from "./signature.ts";
+import { isSigned, isSignedProof, SOURCES, type Signature, type Source } from "./signature.ts";
 import { NotAttested, verifyDevice } from "./attestation.ts";
 import { MapUnavailable, type Maps } from "./map.ts";
 import { CheckInBody, metresBetween, notThere, PlaceBody, type Place } from "./place.ts";
 import { forPartner, forTurn, nextTurn, peopleFor, PeopleProblem } from "./people.ts";
 import { NowBody, whatNow } from "./now.ts";
 import { ReasonField } from "./review.ts";
+import { APP_PROOFS, evidenceOf, isAppProof, judge, lacks, NEEDS_PHONE, ProveBody, TagBody, TimerBody } from "./proof.ts";
 import { isTimeZone, REPEATS } from "./schedule.ts";
 import { SIZES } from "./stats.ts";
 import { Settings } from "./settings.ts";
@@ -53,6 +54,8 @@ const TaskBody = z
     ownerId: z.string().optional(),
     /** One of the person's saved places, or the one the task has. */
     placeId: z.string().nullable().default(null),
+    /** The same for a tag. Left out by an app that doesn't know them: the one the task has. */
+    tagId: z.string().nullable().optional(),
     ...ExtraInput.shape,
     steps: z
       .array(z.object({ id: z.uuid().optional(), title: z.string().trim().min(1).max(200), needsPhoto: z.boolean().default(false), fromPhoto: z.boolean().default(false) }))
@@ -70,6 +73,8 @@ const PlanBody = z
     photo: z.base64().nullable().default(null),
     /** When they're busy, from their phone's calendar. */
     busy: Busy,
+    /** The newer kinds of proof this app can show. */
+    proofs: z.array(z.enum(APP_PROOFS)).default([]),
   })
   .refine((p) => p.description || p.photo, "What needs doing?");
 const SnoozeBody = z.object({ until: z.iso.datetime({ offset: true }).transform((d) => new Date(d).toISOString()), reason: ReasonField });
@@ -96,6 +101,7 @@ const FILES: Record<string, [path: string, type: string]> = {
   "/outbox.js": ["public/outbox.js", "text/javascript; charset=utf-8"],
   "/rewards.js": ["public/rewards.js", "text/javascript; charset=utf-8"],
   "/people.js": ["public/people.js", "text/javascript; charset=utf-8"],
+  "/proofs.js": ["public/proofs.js", "text/javascript; charset=utf-8"],
   "/sw.js": ["public/sw.js", "text/javascript; charset=utf-8"],
   "/map.html": ["public/map.html", "text/html; charset=utf-8"],
   "/map.css": ["public/map.css", "text/css; charset=utf-8"],
@@ -180,11 +186,14 @@ export function createApp({ store, checker, vision, notifier, push, maps, auth, 
     res.writeHead(status, { "content-type": "application/json", "cache-control": "no-store" }).end(JSON.stringify(body));
   };
 
+  /** Its id is what a tap proves, so whoever else is to do that doesn't get to know it beforehand. */
+  const hideTag = (me: User, t: TaskView): Tag | null => t.tag && (t.creatorId === me.id ? t.tag : { id: "", name: t.tag.name });
+
   const list = (me: User) => {
     const people = store.users().map(({ id, name }) => ({ id, name }));
     // Whoever gets a task learns the name of the place, but not where someone else's home is
-    const withLimit = (t: TaskView) => ({ ...t, latestDue: store.latestDue(t), upcoming: store.upcoming(t), points: t.status === "done" ? store.pointsOf(t.id) : 0, run: t.seriesId ? store.runOf(t.seriesId, t.ownerId) : 0, place: t.place && (t.creatorId === me.id ? t.place : { id: t.place.id, name: t.place.name }) });
-    return { me: me.id, people, settings: store.settings(me.id), places: store.places(me.id), open: store.open(me.id).map(withLimit), given: store.given(me.id).map(withLimit), counting: store.partnered(me.id).map(forPartner), turns: store.othersTurns(me.id).map(forTurn), closed: store.closed(me.id, 50).map(withLimit), problem: checker.problem, balance: store.shop.balance(me.id), toGive: store.shop.toGive(me.id).length };
+    const withLimit = (t: TaskView) => ({ ...t, latestDue: store.latestDue(t), upcoming: store.upcoming(t), points: t.status === "done" ? store.pointsOf(t.id) : 0, run: t.seriesId ? store.runOf(t.seriesId, t.ownerId) : 0, place: t.place && (t.creatorId === me.id ? t.place : { id: t.place.id, name: t.place.name }), tag: hideTag(me, t) });
+    return { me: me.id, people, settings: store.settings(me.id), places: store.places(me.id), tags: store.tags(me.id), open: store.open(me.id).map(withLimit), given: store.given(me.id).map(withLimit), counting: store.partnered(me.id).map(forPartner), turns: store.othersTurns(me.id).map(forTurn), closed: store.closed(me.id, 50).map(withLimit), problem: checker.problem, balance: store.shop.balance(me.id), toGive: store.shop.toGive(me.id).length };
   };
 
   /** A reward this person offers or can buy. To anyone else it doesn't exist. */
@@ -256,6 +265,21 @@ export function createApp({ store, checker, vision, notifier, push, maps, auth, 
     const place = task?.place?.id === placeId ? task.place : store.places(me.id).find((p) => p.id === placeId);
     if (!place) throw new HttpError(409, "That place is gone. Pick another.");
     return place;
+  };
+
+  /** The tag a request means, as for places. */
+  const findTag = (me: User, input: { proof: string; tagId?: string | null | undefined }, task?: Task): Tag | null => {
+    if (input.proof !== "tag") return null;
+    const id = input.tagId === undefined ? task?.tag?.id : input.tagId;
+    if (!id) throw new HttpError(400, "Pick a tag to tap.");
+    const tag = task?.tag?.id === id ? task.tag : store.tags(me.id).find((t) => t.id === id);
+    if (!tag) throw new HttpError(409, "That tag is gone. Pick another.");
+    return tag;
+  };
+  /** A goal or length that was left out is the one the task has. */
+  const checkComplete = (input: Pick<TaskInput, "proof" | "goal" | "minutes">, task?: Task) => {
+    const problem = lacks({ proof: input.proof, goal: input.goal === undefined ? task?.goal : input.goal, minutes: input.minutes === undefined ? task?.minutes : input.minutes });
+    if (problem) throw new HttpError(400, problem);
   };
 
   const checkPerson = (id: string | undefined) => {
@@ -393,11 +417,12 @@ export function createApp({ store, checker, vision, notifier, push, maps, auth, 
       case "POST tasks": {
         const input = await readJson(req, TaskBody);
         checkPeople(input);
+        checkComplete(input);
         // An app from before it sent this with everything
         if (!zone) store.setTimeZone(me.id, input.timeZone);
         commit(() => {
           if (input.id && store.get(input.id)) throw new HttpError(409, "That task has been added already.");
-          void notifier.given(store.add({ ...input, ...peopleFor(input, me.id, null, store.settings(me.id).partnerId), place: findPlace(me, input) }, me.id));
+          void notifier.given(store.add({ ...input, ...peopleFor(input, me.id, null, store.settings(me.id).partnerId), place: findPlace(me, input), tag: findTag(me, input) }, me.id));
         });
         break;
       }
@@ -412,8 +437,9 @@ export function createApp({ store, checker, vision, notifier, push, maps, auth, 
           const moved = people.ownerId !== before.ownerId;
           // Photos stay between the two people they were taken for
           if (moved && store.hasPhotos(before.id)) throw new HttpError(409, "This task has photos already, so it can't move to someone else.");
-          const change = forRun({ ...input, ...people, place: findPlace(me, input, before) }, anyTask(me, id!), before);
+          const change = forRun({ ...input, ...people, place: findPlace(me, input, before), tag: findTag(me, input, before) }, anyTask(me, id!), before);
           checkDue(before, change.due);
+          checkComplete(input, before);
           const task = store.edit(before.id, change);
           if (!task) throw new HttpError(409, "That task is already closed.");
           // Judge the finished photo again by what the task says now
@@ -422,6 +448,7 @@ export function createApp({ store, checker, vision, notifier, push, maps, auth, 
           // The step that held it up may be gone
           checker.settle(task.id);
           if (moved) void notifier.given(task);
+          notifier.timer(task);
         });
         void checker.run();
         break;
@@ -521,7 +548,7 @@ export function createApp({ store, checker, vision, notifier, push, maps, auth, 
       case "POST tasks/:id/done": {
         commit(() => {
           const task = startedTask(me, id!, at);
-          if (task.proof !== "none") throw new HttpError(409, task.proof === "place" ? "Check in there to finish this one." : "This one needs a photo.");
+          if (task.proof !== "none") throw new HttpError(409, task.proof === "place" ? "Check in there to finish this one." : isAppProof(task.proof) ? "This one isn't finished with a tick." : "This one needs a photo.");
           if (task.steps.some((s) => s.needsPhoto && !s.done)) throw new HttpError(409, "Some steps still need a photo.");
           if (store.finish(id!, "done", at)) void notifier.done(task);
         });
@@ -540,6 +567,43 @@ export function createApp({ store, checker, vision, notifier, push, maps, auth, 
         });
         break;
       }
+      case "POST tasks/:id/timer": {
+        const { running } = await readJson(req, TimerBody);
+        commit(() => {
+          const task = startedTask(me, id!, at);
+          if (task.proof !== "timer") throw new HttpError(409, "This task has no timer.");
+          store.setTimer(task.id, running ? at : null);
+          notifier.timer(store.get(task.id)!);
+        });
+        break;
+      }
+      case "POST tasks/:id/prove": {
+        const { kind, value, device, signature } = await readJson(req, ProveBody);
+        const signed = device !== undefined && signature !== undefined;
+        if (signed && !isSignedProof({ kind, value, device, signature, at: String(req.headers["x-at"] ?? ""), path: `tasks/${id}/prove` })) throw new HttpError(400, "This proof's signature doesn't match it.");
+        if (!signed && NEEDS_PHONE.includes(kind)) throw new HttpError(409, "Finish this one in the Android app.");
+        commit(() => {
+          const task = startedTask(me, id!, at);
+          if (task.steps.some((s) => s.needsPhoto && !s.done)) throw new HttpError(409, "Some steps still need a photo.");
+          const result = judge(task, kind, value, at);
+          if ("problem" in result) throw new HttpError(409, result.problem);
+          store.setExtras(id!, { evidence: evidenceOf(result.text, signed && store.hasDevice(me.id, device), at) });
+          if (store.finish(id!, "done", at)) void notifier.done(task);
+        });
+        break;
+      }
+      case "POST tags": {
+        const tag = await readJson(req, TagBody);
+        commit(() => {
+          const known = store.tags(me.id).find((t) => t.id === tag.id) ?? store.tags(me.id).find((t) => t.name.toLowerCase() === tag.name.toLowerCase());
+          if (known) throw new HttpError(409, known.id === tag.id ? `You've saved that tag already, as ${known.name}.` : `You already have a tag called ${known.name}.`);
+          store.addTag(me.id, tag);
+        });
+        break;
+      }
+      case "DELETE tags/:id":
+        commit(() => store.removeTag(me.id, id!));
+        break;
       case "POST places": {
         const place = await readJson(req, PlaceBody);
         commit(() => {
@@ -592,11 +656,11 @@ export function createApp({ store, checker, vision, notifier, push, maps, auth, 
       case "POST suggest":
         return json(res, 200, await vision.suggest(await readJson(req, SuggestBody)));
       case "POST plan": {
-        const { description, timeZone, photo, busy } = await readJson(req, PlanBody, (MAX_PHOTO * 4) / 3 + 64 * 1024);
+        const { description, timeZone, photo, busy, proofs } = await readJson(req, PlanBody, (MAX_PHOTO * 4) / 3 + 64 * 1024);
         const bytes = photo === null ? null : Buffer.from(photo, "base64");
         const mediaType = bytes && sniff(bytes);
         if (bytes && !mediaType) throw new HttpError(415, "That isn't a JPEG, PNG or WebP photo.");
-        return json(res, 200, await vision.plan(description || "Do what the photo shows needs doing", timeZone, store.settings(me.id), store.places(me.id), bytes && mediaType ? { bytes, mediaType } : null, busy));
+        return json(res, 200, await vision.plan(description || "Do what the photo shows needs doing", timeZone, store.settings(me.id), store.places(me.id), bytes && mediaType ? { bytes, mediaType } : null, busy, Date.now(), { proofs, tags: store.tags(me.id) }));
       }
       case "POST now":
         return json(res, 200, await whatNow(vision, store.open(me.id), await readJson(req, NowBody)));

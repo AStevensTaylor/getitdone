@@ -22,10 +22,19 @@ export interface Signature {
 }
 
 export function isSigned(s: Signature, photo: Uint8Array): boolean {
+  const hash = createHash("sha256").update(photo).digest("hex");
+  return fits(["getitdone-photo-v1", s.source, s.at, s.path, hash], s);
+}
+
+/** The same for proof that isn't a photo: what kind it is and its value (see proof.ts), when, and the path that names the task. */
+export function isSignedProof(p: { kind: string; value: string } & Omit<Signature, "source">): boolean {
+  return fits(["getitdone-proof-v1", p.kind, p.value, p.at, p.path], p);
+}
+
+function fits(lines: string[], s: { device: string; signature: string }): boolean {
   const point = Buffer.from(s.device, "base64url");
   if (point.length !== 65 || point[0] !== 4) return false;
-  const hash = createHash("sha256").update(photo).digest("hex");
-  const message = ["getitdone-photo-v1", s.source, s.at, s.path, hash].join("\n");
+  const message = lines.join("\n");
   try {
     const x = point.subarray(1, 33).toString("base64url");
     const y = point.subarray(33).toString("base64url");

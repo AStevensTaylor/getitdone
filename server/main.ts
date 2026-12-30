@@ -50,6 +50,7 @@ const tick = () => {
   void checker.run();
 };
 tick();
+for (const task of store.timed()) notifier.timer(task);
 setInterval(tick, 60_000);
 
 server.listen(port, host, () => console.log(`GetItDone is on http://${host}:${port}`));

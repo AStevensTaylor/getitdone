@@ -4,6 +4,7 @@ import { api, setState, useData, verification } from "./data";
 import type { Settings as Values, State } from "./model";
 import { setPhoneCalendar, usePhoneCalendar } from "./phone-calendar";
 import { AddPlace } from "./Places";
+import { TagList } from "./Proofs";
 import { Button, Choice, Page, s, T, Tick } from "./ui";
 
 export function Settings({ onClose, onServer }: { onClose: () => void; onServer: () => void }) {
@@ -56,6 +57,7 @@ export function Settings({ onClose, onServer }: { onClose: () => void; onServer:
         </View>
       ))}
       <View style={{ alignItems: "flex-start" }}><Button label="Add a place" onPress={() => setAdding(true)} /></View>
+      <TagList tags={state!.tags ?? []} busy={busy} onRemove={(t) => void work(async () => setState(await api<State>("DELETE", `tags/${t.id}`)))} />
       <T kind="heading">This phone</T>
       <Tick label="Use this phone's calendar" checked={phoneCalendar} disabled={busy} onChange={(on) => void work(() => setPhoneCalendar(on))} />
       <T kind="soft" style={{ marginBottom: 10 }}>Shows your events on the Calendar page, and plans new tasks around them. Your server only learns when you're busy, never what with.</T>

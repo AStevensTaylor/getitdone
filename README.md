@@ -11,6 +11,7 @@ A to-do list that checks your work. One small server holds your tasks and photos
 - **Photo checks**: a vision model on your own hardware decides whether your photo meets the standard you wrote.
 - **Before and after checks**: take a photo before you start, and the finished photo is compared with it.
 - **Being there**: a task can be finished by checking in at a place you've saved, such as the gym.
+- **Tags, health data and timers**: or by tapping an NFC tag, by reaching a goal of steps, exercise or sleep, or by staying on it for a set time.
 - **Steps**: "Break it down" splits a task into a checklist. With a before photo, or a finished photo that failed, the steps are about what's in the picture. Any step can ask for its own photo, which has to pass before the task can be finished.
 - **Locked tasks**: a locked task can't be changed, skipped or deleted, only done. Unlocking takes 24 hours.
 - **Several people**: everyone has their own list, and can give tasks to others.
@@ -166,6 +167,16 @@ The weekly review, under Progress, shows the last seven days, what you put off m
 ## Checking in at a place
 
 Save places under Settings by moving a map under the pin, searching for an address, or using where you are. You need to be within 150 metres, plus up to 100 more when your device isn't sure where it is. The server keeps the places you save, and for each check-in only how far off you were. People you give a task to see the place's name, not where it is. A device can be made to lie about its location, so this keeps you honest rather than proving anything to others.
+
+## Tags, health goals and timers
+
+**NFC tags** are cheap stickers for the things your tasks are about, such as a pill box. Save one in the Android app under Settings by tapping and naming it. A task then asks you to tap it, from its card. Nothing is written to the tag. The server gets a hash of the tag's number, and people you give a task to see only its name. Whoever can hold a phone to the tag beforehand could make a copy of it.
+
+**Health goals** are read from Health Connect on Android: steps, minutes of exercise, or sleep. Steps and exercise count from the start of the day the task is due, and sleep if it ended that day. Entries typed in by hand don't count, and time that two apps recorded counts once. Your phone adds it up and sends only the total. Steps count only from apps that Health Connect is set to use for its totals.
+
+**Timers** work in both apps, also without a connection. Start one and it runs until you finish or stop it, even with the app closed, and you're told when the time is up. In the web app, that needs reminders turned on and a connection when you start. Stopping goes back to zero. The server refuses a finish that comes too early, but it goes by your device's clock when you were offline, and it can't tell what you did meanwhile.
+
+The Android app signs all three in the phone's secure hardware, and they're labelled "verified phone" like photos. Tags and health goals can be set up in the web app, but only finished in the Android app.
 
 ## Giving tasks to others
 

@@ -185,6 +185,13 @@ export async function sendPhoto(task: About, slot: string, shot: Shot): Promise<
   queue(task, { method: "POST", path, at: shot.at, photo: { uri: file.uri, source: shot.source, ...signed } });
 }
 
+/** Finish a task with proof that isn't a photo, signed by this phone. See server/proof.ts. */
+export async function prove(task: About, kind: string, value: string): Promise<void> {
+  const at = Date.now(), path = `tasks/${task.id}/prove`;
+  const signed = await DeviceKey.signProof(kind, value, String(at), path);
+  queue(task, { method: "POST", path, at, body: { kind, value, ...signed } });
+}
+
 /** Show the server that this phone's key is held in its hardware. Once is enough. */
 async function verify() {
   const done = load<string>("verified", "");

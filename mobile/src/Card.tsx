@@ -1,10 +1,12 @@
 import { useState } from "react";
 import { Alert, Image, Pressable, View } from "react-native";
+import { asks } from "./amounts";
 import { api, change, isManaged, isMine, personName, setState, snapshot, sync } from "./data";
 import { position } from "./location";
 import { photoProof, snoozes, type Photo, type State, type Step, type Task } from "./model";
 import { PeopleLines } from "./People";
 import { Snooze } from "./Snooze";
+import { ProofButton, TimerButtons } from "./Proofs";
 import { Button, Page, s, T, Tick, useTheme } from "./ui";
 import { when } from "./when";
 
@@ -131,12 +133,14 @@ export function Card({ task, actions }: { task: Task; actions: Actions }) {
   const needsStepPhoto = task.steps.some((x) => x.needsPhoto && !x.done && (!x.photo || x.photo.check !== null));
   const needsBefore = task.proof === "before_after" && !task.after && (!task.before || task.before.check?.verdict === "fail");
   const main = () => {
-    if (!mine) return <T kind="soft">{task.before || task.after || task.steps.some((x) => x.done || x.photo) ? "Started" : "Not started yet"}</T>;
+    if (!mine) return <T kind="soft">{task.timerAt || task.before || task.after || task.steps.some((x) => x.done || x.photo) ? "Started" : "Not started yet"}</T>;
     if (busy) return <T kind="soft" accessibilityLiveRegion="polite">{busy}</T>;
     if (early(task)) return <T kind="soft">{`Opens ${when(task.opensAt!)}`}</T>;
+    if (task.proof === "timer") return <TimerButtons task={task} blocked={task.steps.some((x) => x.needsPhoto && !x.done)} during={during} />;
     if (needsBefore) return <Button kind="primary" label={task.before ? "Retake before photo" : "Take before photo"} onPress={() => actions.take(task, "photos/before", "Before photo")} />;
     if (needsStepPhoto || (!photoProof(task) && task.steps.some((x) => x.needsPhoto && !x.done))) return <T kind="soft">Steps still need a photo</T>;
     if (task.proof === "none") return <Button kind="primary" label="Done" onPress={() => post("done")} />;
+    if (task.proof === "tag" || task.proof === "health") return <ProofButton task={task} during={during} />;
     if (task.proof === "place") return <Button kind="primary" label="I'm here" onPress={() => void during("Finding where you are…", async () => post("checkin", await position()))} />;
     if (!task.after) return <Button kind="primary" label={task.proof === "photo" ? "Take photo" : "Take after photo"} onPress={() => actions.take(task, "photos/after", "Finished photo")} />;
     if (task.after.check?.verdict === "pass") return <T kind="soft">Waiting for the step photos</T>;
@@ -161,6 +165,8 @@ export function Card({ task, actions }: { task: Task; actions: Actions }) {
       <PeopleLines task={task} />
       {!!task.notes && <T>{task.notes}</T>}
       {task.proof === "place" && <T kind="soft">{`Be at: ${task.place?.name}`}</T>}
+      {asks(task) && <T kind="soft">{asks(task)}</T>}
+      {task.evidence && <T kind="soft">{`Proof: ${task.evidence.text}${task.evidence.verified ? ", verified phone" : ""}`}</T>}
       {photoProof(task) && !!task.standard && <T kind="soft">{`Photo must show: ${task.standard}`}</T>}
       {(task.before || task.after) && (
         <View style={{ flexDirection: "row", gap: 10 }}>

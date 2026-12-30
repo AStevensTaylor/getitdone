@@ -99,7 +99,23 @@
       <label class="choice"><input type="radio" name="proof" value="photo"> <span>A photo when it's done</span></label>
       <label class="choice"><input type="radio" name="proof" value="before_after"> <span>Before and after photos</span></label>
       <label class="choice"><input type="radio" name="proof" value="place"> <span>Being there</span></label>
+      <label class="choice"><input type="radio" name="proof" value="timer"> <span>Staying on it for a set time</span></label>
+      <label class="choice"><input type="radio" name="proof" value="tag"> <span>Tapping an NFC tag</span></label>
+      <label class="choice"><input type="radio" name="proof" value="health"> <span>Steps, exercise or sleep</span></label>
     </fieldset>
+    <label id="length" hidden>How many minutes? <input type="number" name="minutes" inputmode="numeric" step="any"></label>
+    <label id="which-tag" hidden>Which tag? <select name="tagId"></select></label>
+    <div id="goal" class="pair" hidden>
+      <label>Goal
+        <select name="goalWhat">
+          <option value="steps">Steps</option>
+          <option value="exercise">Exercise</option>
+          <option value="sleep">Sleep</option>
+        </select>
+      </label>
+      <label><span id="goal-unit">How many steps?</span> <input type="number" name="goalAmount" inputmode="decimal" step="any"></label>
+    </div>
+    <p id="android-only" class="soft" hidden>This can only be finished in the Android app.</p>
     <label id="where">Where? <select name="placeId"></select></label>
     <label id="standard">What must the photo show?
       <textarea name="standard" maxlength="500" rows="2" placeholder="The sink is empty and the counters are clear and wiped"></textarea>
@@ -320,6 +336,11 @@
       <legend>Places</legend>
       <ul id="places"></ul>
       <button type="button" id="add-place">Add a place</button>
+    </fieldset>
+    <fieldset>
+      <legend>NFC tags</legend>
+      <ul id="tags"></ul>
+      <p class="soft">Save a tag in the Android app, under Settings. A task can then ask you to tap it.</p>
     </fieldset>
     <label>Remind me
       <select name="remindBefore">

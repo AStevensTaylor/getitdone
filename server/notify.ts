@@ -64,6 +64,7 @@ export function dueIn(ms: number): string {
 export class Notifier {
   #store: Store;
   #push: Push;
+  #timers = new Map<string, NodeJS.Timeout>();
 
   constructor(store: Store, push: Push) {
     this.#store = store;
@@ -111,6 +112,24 @@ export class Notifier {
   /** Tell people on Sunday evening that their weekly review is there. */
   async review(): Promise<void> {
     await Promise.all(this.#store.takeReviews().map((id) => this.#tell(id, { title: "Weekly review", body: "See how your week went, and one thing to try.", tag: "review" })));
+  }
+
+  /** Tell someone when their timer is over. Called whenever a timer may have started, stopped or changed. */
+  timer(task: Task): void {
+    clearTimeout(this.#timers.get(task.id));
+    this.#timers.delete(task.id);
+    if (task.status !== "open" || !task.timerAt || !task.minutes) return;
+    const left = Date.parse(task.timerAt) + task.minutes * 60_000 - Date.now();
+    // Over already: started on a device that was offline
+    if (left <= 0) return;
+    const wait = setTimeout(() => {
+      this.#timers.delete(task.id);
+      // It may have been finished, handed back or deleted since
+      const now = this.#store.get(task.id);
+      if (now?.status === "open" && now.timerAt === task.timerAt) void this.#tell(now.ownerId, { title: now.title, body: "Time's up. Finish it in the app.", tag: now.id });
+    }, left);
+    wait.unref();
+    this.#timers.set(task.id, wait);
   }
 
   async given(task: Task): Promise<void> {

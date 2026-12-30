@@ -34,17 +34,25 @@ class DeviceKeyModule : Module() {
 
     /** Sign a photo with where it came from, when, and what it's for. server/signature.ts checks it. */
     AsyncFunction("signPhoto") { uri: String, source: String, at: String, path: String ->
-      if (!store.containsAlias(ALIAS)) generate(null)
       val bytes = File(requireNotNull(Uri.parse(uri).path)).readBytes()
       val hash = MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
-      val message = listOf("getitdone-photo-v1", source, at, path, hash).joinToString("\n")
-      val signature = Signature.getInstance("SHA256withECDSA").run {
-        initSign(store.getKey(ALIAS, null) as PrivateKey)
-        update(message.toByteArray())
-        sign()
-      }
-      mapOf("device" to encode(point()), "signature" to encode(raw(signature)))
+      sign("getitdone-photo-v1", source, at, path, hash)
     }
+
+    /** The same for proof that isn't a photo: its kind and value (see server/proof.ts), when, and what it's for. */
+    AsyncFunction("signProof") { kind: String, value: String, at: String, path: String ->
+      sign("getitdone-proof-v1", kind, value, at, path)
+    }
+  }
+
+  private fun sign(vararg lines: String): Map<String, String> {
+    if (!store.containsAlias(ALIAS)) generate(null)
+    val signature = Signature.getInstance("SHA256withECDSA").run {
+      initSign(store.getKey(ALIAS, null) as PrivateKey)
+      update(lines.joinToString("\n").toByteArray())
+      sign()
+    }
+    return mapOf("device" to encode(point()), "signature" to encode(raw(signature)))
   }
 
   private fun generate(challenge: ByteArray?) {

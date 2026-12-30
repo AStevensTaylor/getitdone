@@ -106,6 +106,8 @@ export interface Task extends Omit<TaskInput, "id" | "timeZone" | "steps" | "own
   unlockAsked: string | null;
   /** A repeating task can't be done before this: the due time of the one before it. */
   opensAt: string | null;
+  /** When the timer was started, for proof "timer". Null: it isn't running. */
+  timerAt: string | null;
   status: Status;
   createdAt: string;
   closedAt: string | null;
@@ -161,6 +163,10 @@ CREATE TABLE IF NOT EXISTS devices (
 CREATE TABLE IF NOT EXISTS places (
   id TEXT PRIMARY KEY, userId TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, name TEXT NOT NULL, lat REAL NOT NULL, lon REAL NOT NULL
 ) STRICT;
+-- NFC tags. The id is a hash of the tag's own number
+CREATE TABLE IF NOT EXISTS tags (
+  id TEXT NOT NULL, userId TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, name TEXT NOT NULL, PRIMARY KEY (id, userId)
+) STRICT;
 CREATE TABLE IF NOT EXISTS subscriptions (
   endpoint TEXT PRIMARY KEY, userId TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, p256dh TEXT NOT NULL, auth TEXT NOT NULL
 ) STRICT;
@@ -175,7 +181,7 @@ CREATE TABLE IF NOT EXISTS tasks (
   locked INTEGER NOT NULL DEFAULT 0, unlockAt TEXT, unlockAsked TEXT, partnerTold TEXT, turnNews TEXT,
   place TEXT, checkIn TEXT, size TEXT NOT NULL DEFAULT 'small', snoozed INTEGER NOT NULL DEFAULT 0,
   firstDue TEXT, maxSnooze INTEGER, strictness TEXT NOT NULL DEFAULT 'normal', cameraOnly INTEGER NOT NULL DEFAULT 0,
-  extras TEXT NOT NULL DEFAULT '{}'
+  extras TEXT NOT NULL DEFAULT '{}', timerAt TEXT
 ) STRICT;
 CREATE INDEX IF NOT EXISTS tasks_status ON tasks(status, closedAt);
 -- At most one open occurrence of a repeating task
@@ -262,6 +268,7 @@ export class Store {
     this.#addColumn("tasks", "nagged", "TEXT");
     this.#addColumn("users", "timeZone", "TEXT");
     this.#addColumn("users", "reviewed", "TEXT");
+    this.#addColumn("tasks", "timerAt", "TEXT");
     this.#now = now;
     this.shop = new Shop(this.#db, now, (userId, timeZone) => this.stats(userId, timeZone));
     // Tasks closed before there were points
@@ -381,6 +388,28 @@ export class Store {
 
   removePlace(userId: string, id: string): void {
     this.#db.prepare("DELETE FROM places WHERE id = ? AND userId = ?").run(id, userId);
+  }
+
+  tags(userId: string): Tag[] {
+    return this.#db.prepare("SELECT id, name FROM tags WHERE userId = ? ORDER BY name").all(userId) as unknown as Tag[];
+  }
+
+  addTag(userId: string, tag: Tag): void {
+    this.#db.prepare("INSERT INTO tags (id, userId, name) VALUES (?, ?, ?)").run(tag.id, userId, tag.name);
+  }
+
+  removeTag(userId: string, id: string): void {
+    this.#db.prepare("DELETE FROM tags WHERE id = ? AND userId = ?").run(id, userId);
+  }
+
+  /** Start a task's timer, from zero, or stop it. */
+  setTimer(id: string, startedAt: number | null): void {
+    this.#db.prepare("UPDATE tasks SET timerAt = ? WHERE id = ?").run(startedAt === null ? null : new Date(startedAt).toISOString(), id);
+  }
+
+  /** Open tasks whose timer is running. */
+  timed(): Task[] {
+    return this.#db.prepare(`${SELECT_TASK} WHERE t.status = 'open' AND t.timerAt IS NOT NULL`).all().map(asTask);
   }
 
   /** Change some of a task's extras. */
@@ -561,6 +590,8 @@ export class Store {
         .prepare("UPDATE tasks SET seriesId = ?, title = ?, notes = ?, due = ?, opensAt = ?, proof = ?, standard = ?, steps = ?, ownerId = ?, reminded = reminded AND due IS ?, firstDue = coalesce(firstDue, ?), place = ?, size = ?, extras = ? WHERE id = ?")
         .run(seriesId, input.title, input.notes, input.due, opensAt, input.proof, input.standard, JSON.stringify(input.steps ? editSteps(task.steps, input.steps) : task.steps), input.ownerId ?? task.ownerId, input.due, input.due, input.place ? JSON.stringify(input.place) : null, input.size ?? task.size, JSON.stringify(withExtras(task, input)), id);
       if (task.due !== input.due || (input.persistent && !task.persistent)) this.#startNagging(id);
+      // Whoever has it now starts for themselves
+      if (task.timerAt && (input.proof !== "timer" || (input.ownerId ?? task.ownerId) !== task.ownerId)) this.setTimer(id, null);
       return this.get(id);
     });
   }
@@ -622,7 +653,7 @@ export class Store {
 
   /** Make it someone's turn at an open task, and have them told. */
   #giveTurn(id: string, userId: string): void {
-    this.#db.prepare("UPDATE tasks SET ownerId = ?, reminded = 0, nagged = ?, turnNews = 'turn' WHERE id = ?").run(userId, this.#iso(), id);
+    this.#db.prepare("UPDATE tasks SET ownerId = ?, reminded = 0, nagged = ?, timerAt = NULL, turnNews = 'turn' WHERE id = ?").run(userId, this.#iso(), id);
   }
 
   /** Take someone out of the turns at a task. Their turn goes to the next person, and the last one left keeps the task. */
@@ -643,7 +674,7 @@ export class Store {
     const run = task.seriesId ? this.openRun(task.seriesId) : null;
     if (!run || run.ownerId !== task.ownerId || nextTurn(run) === run.ownerId) return;
     if (this.#db.prepare("SELECT 1 FROM results WHERE seriesId = ? AND status = 'done' AND due > ?").get(task.seriesId, task.firstDue)) return;
-    if (this.hasPhotos(run.id) || run.steps.some((s) => s.done)) return;
+    if (this.hasPhotos(run.id) || run.timerAt || run.steps.some((s) => s.done)) return;
     this.#giveTurn(run.id, nextTurn(run));
   }
 
@@ -680,7 +711,7 @@ export class Store {
 
   /** Give a task back to the person who added it. */
   handBack(id: string): void {
-    this.#db.prepare("UPDATE tasks SET ownerId = creatorId WHERE id = ? AND status = 'open'").run(id);
+    this.#db.prepare("UPDATE tasks SET ownerId = creatorId, timerAt = NULL WHERE id = ? AND status = 'open'").run(id);
   }
 
   hasPhotos(taskId: string): boolean {

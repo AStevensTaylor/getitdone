@@ -1,6 +1,7 @@
 // Reminders are set on the phone itself, so they come on time without a connection, and with the app closed.
 
 import * as Notifications from "expo-notifications";
+import { timerEnds } from "./amounts";
 import { photoProof, type State, type Task } from "./model";
 import { nagTimes } from "./nag";
 
@@ -36,7 +37,9 @@ export async function remind(state: State): Promise<void> {
   await clearOld(new Set(all.map((w) => w.id)));
 
   const weekly = state.settings.weeklyReview ?? false;
-  const wanted = all.filter((w) => w.at > Date.now()).sort((a, b) => a.at - b.at).slice(0, weekly ? MOST - 1 : MOST);
+  // The time is part of the id, as a timer that's started again ends later
+  const timers = state.open.flatMap((t) => { const at = timerEnds(t); return at ? [{ id: `timer-${t.id}-${at}`, title: t.title, body: "Time's up. Finish it in the app.", at }] : []; });
+  const wanted = [...all, ...timers].filter((w) => w.at > Date.now()).sort((a, b) => a.at - b.at).slice(0, weekly ? MOST - 1 : MOST);
   // The review alone is no reason to ask for permission
   if (!(wanted.length ? await allowed() : (await Notifications.getPermissionsAsync()).granted)) return;
   if (!set) {
