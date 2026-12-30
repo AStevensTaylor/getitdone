@@ -38,6 +38,8 @@ export interface Settings {
 export interface State {
   me: string; people: Array<{ id: string; name: string }>; settings: Settings; places: Place[];
   open: Task[]; given: Task[]; closed: Task[]; problem: string | null;
+  /** Points left to spend, and how many rewards others are waiting for. Older servers leave them out. */
+  balance?: number; toGive?: number;
 }
 export interface TaskBody extends Partial<ExtraInput> {
   id: string; title: string; notes: string; due: string | null; repeat: Repeat | null; size: Size; proof: Proof; standard: string;
@@ -65,7 +67,8 @@ export function withChanges(state: State, ops: Op[]): State {
 const structuredCopy = <T>(v: T): T => JSON.parse(JSON.stringify(v)) as T;
 
 function apply(view: State, op: Op): void {
-  const [, id, action, sub, last] = op.path.split("/");
+  const [what, id, action, sub, last] = op.path.split("/");
+  if (what !== "tasks") return;
   const put = (t: Task) => (t.ownerId === view.me ? view.open : view.given).push(t);
   const placeOf = (placeId: string | null, was: Task | null) => (was?.place?.id === placeId ? was.place : (view.places.find((p) => p.id === placeId) ?? null));
   if (!id) {

@@ -216,6 +216,8 @@ export async function connect(address: string): Promise<void> {
   }
 }
 export const setState = (state: State) => update({ state });
+/** This person's changes that the server hasn't had yet. */
+export const waitingOps = () => ops.filter((o) => o.me === now.state?.me);
 export const isMine = (t: Task) => t.ownerId === now.state?.me;
 export const isManaged = (t: Task) => t.creatorId === now.state?.me;
 export const personName = (id: string) => (id === now.state?.me ? "you" : (now.state?.people.find((p) => p.id === id)?.name ?? "someone"));

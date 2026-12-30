@@ -2,6 +2,8 @@
 // The page. What it shows is the last list the server sent, with the changes that haven't reached the server yet applied
 // on top. Every change goes through the queue in outbox.js, online or not.
 
+import { setUpRewards } from "./rewards.js";
+
 const $ = (/** @type {string} */ s, root = document) => /** @type {any} */ (root.querySelector(s));
 
 /** Build an element. Text always goes in as text, never as HTML. */
@@ -145,7 +147,8 @@ const rules = (s) => ({ locked: s?.lockNew ?? false, maxSnooze: s?.maxSnooze ?? 
 const NO_EXTRAS = { persistent: false, partnerId: null, rotation: [], goal: null, minutes: null, tag: null, evidence: null };
 
 function apply(view, op) {
-  const [, id, action, sub, last] = op.path.split("/");
+  const [what, id, action, sub, last] = op.path.split("/");
+  if (what !== "tasks") return;
   const place = (task) => view[task.ownerId === view.me ? "open" : "given"].push(task);
   if (!id) {
     const { steps, timeZone: _, ...fields } = op.body;
@@ -233,6 +236,7 @@ function render() {
       group("Finished", view.closed, (t) => closedRow(t, expanded.has(t.id))),
     ].filter((n) => n !== null),
   );
+  showBalance();
   $("#new").hidden = !state.me;
   $("#footer").hidden = !state.me;
   $("#me").textContent = state.people.length > 1 ? `Signed in as ${state.people.find((p) => p.id === state.me)?.name}` : "";
@@ -924,6 +928,10 @@ $("#install-web").onclick = async () => {
   void showInstall();
 };
 
+// ---- Rewards ----
+
+const showBalance = setUpRewards({ $, el, api, change, sync, when, person, now: () => ({ state, unsent, offline }) });
+
 // ---- Progress ----
 
 $("#stats .cancel").onclick = () => $("#stats").close();
@@ -947,7 +955,10 @@ function showStats(s) {
   );
   const most = Math.max(1, ...s.days.map((d) => d.points));
   const name = (d) => new Date(`${d.date}T12:00`).toLocaleDateString([], { weekday: "short", day: "numeric", month: "short" });
-  const describe = (d) => `${name(d)}: ${plural(d.points, "point")}, ${plural(d.done, "task")} done`;
+  const saved = s.saved.filter((x) => x.date >= s.days[0].date).map((x) => x.date);
+  const describe = (d) => `${name(d)}: ${plural(d.points, "point")}, ${plural(d.done, "task")} done${saved.includes(d.date) ? ", streak saved" : ""}`;
+  $("#saved").hidden = !saved.length;
+  $("#saved").textContent = `A streak saver kept your streak going on ${saved.map((date) => name({ date })).join(", ")}.`;
   const show = (d, bar) => {
     $("#day").textContent = describe(d);
     for (const b of document.querySelectorAll(".bars .on")) b.classList.remove("on");

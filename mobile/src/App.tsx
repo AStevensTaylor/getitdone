@@ -8,6 +8,7 @@ import { connect, dismissProblems, sendPhoto, sync, useData } from "./data";
 import { Editor } from "./Editor";
 import { photoProof, time, type Task } from "./model";
 import { Progress } from "./Progress";
+import { Rewards } from "./Rewards";
 import { Settings } from "./Settings";
 import { Button, Field, Root, s, T, useTheme } from "./ui";
 import { startOfDay } from "./when";
@@ -57,7 +58,7 @@ const beingChecked = (t: Task) => (photoProof(t) && [t.before, t.after].some((p)
 function Home({ onServer }: { onServer: () => void }) {
   const c = useTheme();
   const { view, state, waiting, offline, problems, error } = useData();
-  const [page, setPage] = useState<"settings" | "progress" | "add" | null>(null);
+  const [page, setPage] = useState<"settings" | "progress" | "rewards" | "add" | null>(null);
   const [editing, setEditing] = useState<Task | null>(null);
   const [copying, setCopying] = useState<Task | null>(null);
   const [shot, setShot] = useState<{ task: Task; slot: string; title: string } | null>(null);
@@ -96,6 +97,7 @@ function Home({ onServer }: { onServer: () => void }) {
     <SafeAreaView style={{ flex: 1, backgroundColor: c.bg }}>
       <View style={[s.bar, { borderColor: c.line, paddingVertical: 8, paddingRight: 12 }]}>
         <T kind="title" style={{ flex: 1 }}>GetItDone</T>
+        {state!.balance !== undefined && <View style={{ marginRight: 8 }}><Button label={`${state!.balance.toLocaleString()} ${state!.balance === 1 ? "point" : "points"}`} onPress={() => setPage("rewards")} /></View>}
         <Button kind="primary" label="Add task" onPress={() => setPage("add")} />
       </View>
       <ScrollView contentContainerStyle={{ padding: 16, paddingBottom: 40 }} refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => { setRefreshing(true); void sync().finally(() => setRefreshing(false)); }} />}>
@@ -112,6 +114,12 @@ function Home({ onServer }: { onServer: () => void }) {
             <View style={{ alignItems: "flex-start" }}><Button label="OK" onPress={dismissProblems} /></View>
           </View>
         )}
+        {!!state!.toGive && (
+          <View style={[s.banner, { backgroundColor: c.wait }]}>
+            <T>{state!.toGive === 1 ? "Someone bought a reward from you." : `${state!.toGive} rewards were bought from you.`}</T>
+            <View style={{ alignItems: "flex-start" }}><Button label="See what to give" onPress={() => setPage("rewards")} /></View>
+          </View>
+        )}
         {!open.length && <T kind="soft" style={{ textAlign: "center", paddingVertical: 40, fontSize: 16 }}>Nothing to do. Add a task to get started.</T>}
         {groups.map(([name, tasks]) => tasks.length > 0 && (
           <View key={name}>
@@ -123,11 +131,13 @@ function Home({ onServer }: { onServer: () => void }) {
         {closed.map((t) => <ClosedRow key={t.id} task={t} actions={actions} />)}
         <View style={[s.row, { justifyContent: "center", marginTop: 24 }]}>
           <Button kind="quiet" label="Progress" onPress={() => setPage("progress")} />
+          {state!.balance !== undefined && <Button kind="quiet" label="Rewards" onPress={() => setPage("rewards")} />}
           <Button kind="quiet" label="Settings" onPress={() => setPage("settings")} />
         </View>
       </ScrollView>
       {page === "settings" && <Settings onClose={() => setPage(null)} onServer={onServer} />}
       {page === "progress" && <Progress onClose={() => setPage(null)} />}
+      {page === "rewards" && <Rewards onClose={() => setPage(null)} />}
       {(page === "add" || editing || copying) && <Editor task={editing} copy={copying} onClose={() => { setPage(null); setEditing(null); setCopying(null); }} />}
       {shot && (
         <Camera

@@ -89,6 +89,19 @@ dialog h2 { margin: 0 0 12px; font-size: 1.15rem; }
 #stats table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
 #stats :is(td, th) { padding: 4px 0; text-align: right; }
 #stats :is(td, th):first-child { text-align: left; }
+#open-rewards { margin: 0 8px 0 auto; }
+#to-give { width: 100%; text-align: left; }
+#rewards h3 { margin: 20px 0 4px; font-size: 1rem; }
+#rewards :is(p, b) { overflow-wrap: anywhere; }
+#rewards .soft { margin: 2px 0 0; }
+#rewards .banner { margin-bottom: 12px; }
+#rewards summary { min-height: 44px; padding: 10px 0; cursor: pointer; }
+.balance { margin: 0; }
+.balance b { font-size: 1.6rem; }
+.rewards { margin: 0; padding: 0; list-style: none; }
+.rewards li { padding: 10px 0; border-top: 1px solid var(--line); }
+.rewards .buttons:empty { display: none; }
+.ideas { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
 .search { display: flex; gap: 8px; margin-top: 12px; }
 .search input { flex: 1; min-width: 0; margin: 0; }
 #found { margin: 8px 0 0; padding: 0; list-style: none; }

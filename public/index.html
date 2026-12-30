@@ -16,8 +16,10 @@
 <body>
 <header>
   <h1>GetItDone</h1>
+  <button type="button" id="open-rewards" hidden></button>
   <button id="new" class="primary" hidden>Add task</button>
 </header>
+<button type="button" id="to-give" class="banner" hidden></button>
 <p id="offline" class="banner" role="status" hidden></p>
 <p id="banner" class="banner" role="alert" hidden></p>
 <div id="problems" class="banner" role="alert" hidden>
@@ -106,6 +108,7 @@
 <dialog id="stats" aria-labelledby="stats-title">
   <h2 id="stats-title">Progress</h2>
   <div class="numbers"></div>
+  <p id="saved" class="soft" hidden></p>
   <h3>Points a day, last 30 days</h3>
   <p id="day" class="soft" role="status"></p>
   <div class="bars"></div>
@@ -113,6 +116,38 @@
   <details><summary>Show as a table</summary><table><thead><tr><th>Day</th><th>Done</th><th>Points</th></tr></thead><tbody></tbody></table></details>
   <p class="soft">Proving a task with a photo or by being there is worth half as much again. After its first due time, a task is worth half.</p>
   <div class="actions"><button type="button" class="cancel">Close</button></div>
+</dialog>
+
+<dialog id="rewards" aria-labelledby="rewards-title">
+  <h2 id="rewards-title">Rewards</h2>
+  <p id="rewards-offline" class="banner" role="status" hidden>You're offline. Buying and returning need a connection.</p>
+  <p class="error" role="alert"></p>
+  <div id="shop"></div>
+  <div class="actions"><button type="button" id="rewards-close">Close</button></div>
+</dialog>
+
+<dialog id="reward" aria-labelledby="reward-title">
+  <form method="dialog">
+    <h2 id="reward-title">Add a reward</h2>
+    <label>What is it? <input name="name" maxlength="80" required autocomplete="off" placeholder="An episode of something"></label>
+    <label>Price in points <input name="price" type="number" inputmode="numeric" min="1" max="100000" step="1" required></label>
+    <label>Limit
+      <select name="every">
+        <option value="">No limit</option>
+        <option value="day">Once a day</option>
+        <option value="week">Once a week</option>
+        <option value="month">Once a month</option>
+      </select>
+    </label>
+    <label id="reward-for">Who can buy it? <select name="forId"></select></label>
+    <p class="soft">A busy day earns about 100 to 200 points.</p>
+    <p id="reward-wait" class="soft">A lower price or a looser limit starts 24 hours after you save it.</p>
+    <p class="error" role="alert"></p>
+    <div class="actions">
+      <button type="button" class="cancel">Cancel</button>
+      <button class="primary">Save</button>
+    </div>
+  </form>
 </dialog>
 
 <dialog id="place" aria-labelledby="place-title">

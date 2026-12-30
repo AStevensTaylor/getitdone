@@ -15,6 +15,7 @@ A to-do list that checks your work. One small server holds your tasks and photos
 - **Locked tasks**: a locked task can't be changed, skipped or deleted, only done. Unlocking takes 24 hours.
 - **Several people**: everyone has their own list, and can give tasks to others.
 - **Works offline**: carry on without a connection, photos included. Changes go out when you're back.
+- **Rewards**: spend the points you've earned on treats you set yourself, or offer some to others.
 - **Reminders**: a notification when something is due, when you're given a task, or when a slow photo check finishes.
 
 ## Run it
@@ -129,6 +130,18 @@ A task keeps the lock, limit and strictness it was added with. Loosening the set
 Each task has a size, from tiny (10 points) to huge (80). The model suggests one when it plans a task. Proof by photo or by being there is worth half as much again. A task done after its first due time is worth half, so putting it off costs points.
 
 A streak counts the days in a row on which you did something. A day with nothing due doesn't break it; a day you let something slip does. Repeating tasks show how many times in a row you've done them. Points stay when you delete a task, without a record of what it was.
+
+## Rewards
+
+Your points left to spend are at the top of the app. Tap them to open your shop: add rewards with a price and, if you like, a limit such as once a day. Buying one puts it in "Yours to use". If you haven't used it, you can return it within 10 minutes. Spending doesn't lower your total points or your streak, and points from before there was a shop count too.
+
+A lower price or a looser limit starts 24 hours after you save it. Raising a price is immediate.
+
+A streak saver costs 150 points. If a day would end your streak, one is used by itself and the streak carries on. You can buy one a week and hold two. One bought after the day is over can't mend it.
+
+You can also offer a reward to someone else, such as a child. They pay with their own points, you're told, and you mark it as given. Only you can change it; they can hide it.
+
+Buying and returning need a connection.
 
 ## Checking in at a place
 

@@ -39,12 +39,22 @@ export interface Stats {
   onTime: number;
   missed: number;
   snoozed: number;
+  /** The days a streak saver was used for, oldest first, and which one. */
+  saved: Array<{ date: string; saver: string }>;
+}
+/** A streak saver someone bought (see shop.ts). */
+export interface Saver {
+  id: string;
+  boughtAt: string;
 }
 
 const DAYS = 30;
 
-/** `openDue`: when tasks that are still open were first due. */
-export function summarise(results: Result[], openDue: string[], timeZone: string, now: number): Stats {
+/**
+ * `openDue`: when tasks that are still open were first due. `savers`: every streak saver bought, oldest first. Which
+ * days they were used for is worked out here each time, so work that arrives late from an offline device frees its saver.
+ */
+export function summarise(results: Result[], openDue: string[], timeZone: string, now: number, savers: Saver[] = []): Stats {
   const format = new Intl.DateTimeFormat("en-CA", { timeZone, year: "numeric", month: "2-digit", day: "2-digit" });
   const dayOf = (iso: string) => format.format(Date.parse(iso));
   const today = Temporal.PlainDate.from(format.format(now));
@@ -59,13 +69,19 @@ export function summarise(results: Result[], openDue: string[], timeZone: string
   const wasDue = new Set([...results.filter((r) => r.status !== "skipped" && r.due).map((r) => r.due!), ...openDue].map(dayOf));
 
   let streak = 0, bestStreak = 0;
+  const saved: Stats["saved"] = [];
   const first = [...byDay.keys()].sort()[0];
   if (first) {
     for (let d = Temporal.PlainDate.from(first); Temporal.PlainDate.compare(d, today) <= 0; d = d.add({ days: 1 })) {
       const date = d.toString();
       if (byDay.has(date)) bestStreak = Math.max(bestStreak, ++streak);
       // Today isn't over yet
-      else if (wasDue.has(date) && !d.equals(today)) streak = 0;
+      else if (wasDue.has(date) && !d.equals(today) && streak > 0) {
+        // One bought once the day was over comes too late for it: that streak had ended already
+        const saver = savers[saved.length];
+        if (saver && dayOf(saver.boughtAt) <= date) saved.push({ date, saver: saver.id });
+        else streak = 0;
+      }
     }
   }
 
@@ -84,5 +100,6 @@ export function summarise(results: Result[], openDue: string[], timeZone: string
     onTime: recentDone.filter((r) => !r.due || r.closedAt <= r.due).length,
     missed: recent.filter((r) => r.status === "missed").length,
     snoozed: recent.reduce((sum, r) => sum + r.snoozed, 0),
+    saved,
   };
 }

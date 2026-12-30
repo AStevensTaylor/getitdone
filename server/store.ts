@@ -11,6 +11,7 @@ import type { Signature, Source } from "./signature.ts";
 import { graceMs, nextDue, type Repeat } from "./schedule.ts";
 import { pointsFor, summarise, type Result, type Size, type Stats } from "./stats.ts";
 import { Settings, type TaskRules } from "./settings.ts";
+import { Shop, SHOP_SCHEMA } from "./shop.ts";
 
 /** The proofs that need the model or nothing. */
 export const PHOTO_PROOFS = ["none", "photo", "before_after"] as const;
@@ -210,6 +211,7 @@ export class Store {
   #photoDir: string;
   #now: () => number;
   #inTx = false;
+  readonly shop: Shop;
 
   constructor(dir: string, now: () => number = Date.now) {
     this.#photoDir = join(dir, "photos");
@@ -217,6 +219,7 @@ export class Store {
     this.#db = new DatabaseSync(join(dir, "getitdone.db"));
     this.#db.exec("PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;");
     this.#db.exec(SCHEMA);
+    this.#db.exec(SHOP_SCHEMA);
     // Databases from before tasks had steps
     this.#addColumn("tasks", "steps", "TEXT NOT NULL DEFAULT '[]'");
     this.#addColumn("photos", "stepId", "TEXT");
@@ -242,6 +245,7 @@ export class Store {
     this.#addColumn("tasks", "snoozed", "INTEGER NOT NULL DEFAULT 0");
     this.#addColumn("tasks", "extras", "TEXT NOT NULL DEFAULT '{}'");
     this.#now = now;
+    this.shop = new Shop(this.#db, now, (userId, timeZone) => this.stats(userId, timeZone));
     // Tasks closed before there were points
     for (const row of this.#db.prepare(`${SELECT_TASK} WHERE t.status <> 'open' AND t.ownerId IS NOT NULL AND t.id NOT IN (SELECT taskId FROM results)`).all()) this.#addResult(asTask(row));
   }
@@ -256,7 +260,7 @@ export class Store {
   stats(userId: string, timeZone: string): Stats {
     const results = this.#db.prepare("SELECT status, points, due, closedAt, snoozed FROM results WHERE userId = ?").all(userId) as unknown as Result[];
     const open = this.#db.prepare("SELECT firstDue FROM tasks WHERE status = 'open' AND ownerId = ? AND firstDue IS NOT NULL").all(userId) as Array<{ firstDue: string }>;
-    return summarise(results, open.map((t) => t.firstDue), timeZone, this.#now());
+    return summarise(results, open.map((t) => t.firstDue), timeZone, this.#now(), this.shop.savers(userId));
   }
 
   /** What a finished task earned. */

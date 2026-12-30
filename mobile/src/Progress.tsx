@@ -5,9 +5,9 @@ import { Page, T, useTheme } from "./ui";
 import { timeZone } from "./when";
 
 interface Day { date: string; points: number; done: number }
-interface Stats { points: number; streak: number; bestStreak: number; days: Day[]; done: number; onTime: number; missed: number; snoozed: number }
+interface Stats { points: number; streak: number; bestStreak: number; days: Day[]; done: number; onTime: number; missed: number; snoozed: number; saved?: Array<{ date: string }> }
 const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
-const dayName = (d: Day) => new Date(`${d.date}T12:00:00`).toLocaleDateString([], { weekday: "short", day: "numeric", month: "short" });
+const dayName = (d: { date: string }) => new Date(`${d.date}T12:00:00`).toLocaleDateString([], { weekday: "short", day: "numeric", month: "short" });
 const describe = (d: Day) => `${dayName(d)}: ${plural(d.points, "point")}, ${plural(d.done, "task")} done`;
 
 export function Progress({ onClose }: { onClose: () => void }) {
@@ -18,6 +18,8 @@ export function Progress({ onClose }: { onClose: () => void }) {
   useEffect(() => {
     api<Stats>("GET", `stats?timeZone=${encodeURIComponent(timeZone())}`).then(setStats, (e: Error) => setError(e.message));
   }, []);
+  const saved = stats?.saved?.filter((x) => x.date >= stats.days[0]!.date) ?? [];
+  const describeDay = (d: Day) => `${describe(d)}${saved.some((x) => x.date === d.date) ? ", streak saved" : ""}`;
   const most = Math.max(1, ...(stats?.days.map((d) => d.points) ?? []));
   const numbers: Array<[string, string]> = stats
     ? [
@@ -38,11 +40,12 @@ export function Progress({ onClose }: { onClose: () => void }) {
               </View>
             ))}
           </View>
+          {saved.length > 0 && <T kind="soft" style={{ marginTop: 12 }}>{`A streak saver kept your streak going on ${saved.map(dayName).join(", ")}.`}</T>}
           <T kind="heading">Points a day, last 30 days</T>
-          <T kind="soft" accessibilityLiveRegion="polite">{describe(stats.days[chosen]!)}</T>
+          <T kind="soft" accessibilityLiveRegion="polite">{describeDay(stats.days[chosen]!)}</T>
           <View style={{ flexDirection: "row", height: 140, marginTop: 6, borderBottomWidth: 1, borderColor: c.line }}>
             {stats.days.map((d, i) => (
-              <Pressable key={d.date} accessibilityRole="button" accessibilityLabel={describe(d)} onPressIn={() => setChosen(i)} style={{ flex: 1, justifyContent: "flex-end", paddingHorizontal: 1 }}>
+              <Pressable key={d.date} accessibilityRole="button" accessibilityLabel={describeDay(d)} onPressIn={() => setChosen(i)} style={{ flex: 1, justifyContent: "flex-end", paddingHorizontal: 1 }}>
                 <View style={{ height: `${(100 * d.points) / most}%`, borderTopLeftRadius: 4, borderTopRightRadius: 4, backgroundColor: i === chosen ? c.ink : c.accent }} />
               </Pressable>
             ))}

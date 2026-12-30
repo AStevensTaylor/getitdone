@@ -94,6 +94,11 @@ export class Notifier {
     if (task.ownerId !== task.creatorId) await this.#tell(task.creatorId, { title: task.title, body: `${this.#name(task.ownerId)} has done this.`, tag: task.id });
   }
 
+  /** News about a reward one person offers another: `what` they did with it. */
+  async reward(to: string, by: string, reward: { id: string; name: string }, what: string): Promise<void> {
+    if (to !== by) await this.#tell(to, { title: reward.name, body: `${this.#name(by)} ${what}`, tag: reward.id });
+  }
+
   /** A photo's result, for one that waited long enough that the person has probably put their phone away. */
   async checked(task: Task, passed: boolean, reason: string): Promise<void> {
     await this.#tell(task.ownerId, { title: task.title, body: `${passed ? "Photo passed." : "Not done yet."} ${reason}`.slice(0, 300), tag: task.id });

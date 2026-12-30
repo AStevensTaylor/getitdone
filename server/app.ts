@@ -16,6 +16,7 @@ import { CheckInBody, metresBetween, notThere, PlaceBody, type Place } from "./p
 import { isTimeZone, REPEATS } from "./schedule.ts";
 import { SIZES } from "./stats.ts";
 import { Settings } from "./settings.ts";
+import { BuyBody, HideBody, ReturnBody, RewardBody, SAVER, type Purchase, type Reward } from "./shop.ts";
 import { isPhotoProof, PROOFS, type MediaType, type PhotoKind, type Store, type Task, type TaskInput, type TaskView, type User } from "./store.ts";
 import { NoAnswer, VisionUnavailable, type Vision } from "./vision.ts";
 
@@ -80,6 +81,7 @@ const FILES: Record<string, [path: string, type: string]> = {
   "/style.css": ["public/style.css", "text/css; charset=utf-8"],
   "/manifest.webmanifest": ["public/manifest.webmanifest", "application/manifest+json"],
   "/outbox.js": ["public/outbox.js", "text/javascript; charset=utf-8"],
+  "/rewards.js": ["public/rewards.js", "text/javascript; charset=utf-8"],
   "/sw.js": ["public/sw.js", "text/javascript; charset=utf-8"],
   "/map.html": ["public/map.html", "text/html; charset=utf-8"],
   "/map.css": ["public/map.css", "text/css; charset=utf-8"],
@@ -168,7 +170,24 @@ export function createApp({ store, checker, vision, notifier, push, maps, auth, 
     const people = store.users().map(({ id, name }) => ({ id, name }));
     // Whoever gets a task learns the name of the place, but not where someone else's home is
     const withLimit = (t: TaskView) => ({ ...t, latestDue: store.latestDue(t), points: t.status === "done" ? store.pointsOf(t.id) : 0, run: t.seriesId ? store.runOf(t.seriesId) : 0, place: t.place && (t.creatorId === me.id ? t.place : { id: t.place.id, name: t.place.name }) });
-    return { me: me.id, people, settings: store.settings(me.id), places: store.places(me.id), open: store.open(me.id).map(withLimit), given: store.given(me.id).map(withLimit), closed: store.closed(me.id, 50).map(withLimit), problem: checker.problem };
+    return { me: me.id, people, settings: store.settings(me.id), places: store.places(me.id), open: store.open(me.id).map(withLimit), given: store.given(me.id).map(withLimit), closed: store.closed(me.id, 50).map(withLimit), problem: checker.problem, balance: store.shop.balance(me.id), toGive: store.shop.toGive(me.id).length };
+  };
+
+  /** A reward this person offers or can buy. To anyone else it doesn't exist. */
+  const anyReward = (me: User, id: string): Reward => {
+    const reward = store.shop.reward(id);
+    if (!reward || (reward.ownerId !== me.id && reward.buyerId !== me.id)) throw new HttpError(404, "That reward is gone.");
+    return reward;
+  };
+  const ownReward = (me: User, id: string): Reward => {
+    const reward = anyReward(me, id);
+    if (reward.ownerId !== me.id) throw new HttpError(403, "Only the person who offers this can change it.");
+    return reward;
+  };
+  const anyPurchase = (me: User, id: string): Purchase => {
+    const purchase = store.shop.purchase(id);
+    if (!purchase || (purchase.userId !== me.id && purchase.giverId !== me.id)) throw new HttpError(404, "That purchase is gone.");
+    return purchase;
   };
 
   /** A task this person has a part in. To anyone else it doesn't exist. */
@@ -535,6 +554,76 @@ export function createApp({ store, checker, vision, notifier, push, maps, auth, 
         const timeZone = new URL(req.url!, "http://localhost").searchParams.get("timeZone");
         if (!isTimeZone(timeZone)) throw new HttpError(400, "Unknown time zone");
         return json(res, 200, store.stats(me.id, timeZone));
+      }
+      case "GET shop": {
+        const timeZone = new URL(req.url!, "http://localhost").searchParams.get("timeZone");
+        if (!isTimeZone(timeZone)) throw new HttpError(400, "Unknown time zone");
+        return json(res, 200, store.shop.view(me.id, timeZone));
+      }
+      case "POST rewards": {
+        const input = await readJson(req, RewardBody);
+        checkPerson(input.forId);
+        commit(() => {
+          if (store.shop.reward(input.id)) throw new HttpError(409, "That reward has been added already.");
+          const reward = store.shop.add(me.id, input);
+          void notifier.reward(reward.buyerId, me.id, reward, `offers you this for ${reward.price} points.`);
+        });
+        break;
+      }
+      case "PUT rewards/:id": {
+        const input = await readJson(req, RewardBody);
+        commit(() => store.shop.edit(ownReward(me, id!), input));
+        break;
+      }
+      case "DELETE rewards/:id":
+        commit(() => store.shop.remove(ownReward(me, id!).id));
+        break;
+      case "POST rewards/:id/hide": {
+        const { hidden } = await readJson(req, HideBody);
+        commit(() => {
+          const reward = anyReward(me, id!);
+          if (reward.buyerId !== me.id || reward.ownerId === me.id) throw new HttpError(403, "Only a reward someone offers you can be hidden.");
+          store.shop.hide(reward.id, hidden);
+        });
+        break;
+      }
+      case "POST rewards/:id/buy": {
+        const input = await readJson(req, BuyBody);
+        // The purchase's id stands for the change, so asking again after a lost answer never pays twice
+        store.once(input.id, me.id, () => {
+          const item = id === SAVER.id ? { ...SAVER, ownerId: me.id, buyerId: me.id } : anyReward(me, id!);
+          if (item.buyerId !== me.id) throw new HttpError(403, "This is for someone else to buy.");
+          const why = store.shop.whyNot(me.id, item, input.price, input.timeZone);
+          if (why) throw new HttpError(409, why);
+          const bought = store.shop.buy(input.id, me.id, item);
+          void notifier.reward(item.ownerId, me.id, bought, `bought this for ${bought.price} points. It's yours to give.`);
+        });
+        break;
+      }
+      case "POST purchases/:id/used":
+      case "POST purchases/:id/given": {
+        commit(() => {
+          const p = anyPurchase(me, id!);
+          if (action === "given" ? p.giverId !== me.id : p.giverId !== null) throw new HttpError(403, "Only the person who gives this can mark it.");
+          if (p.rewardId === SAVER.id) throw new HttpError(409, "A streak saver is used by itself.");
+          if (p.returnedAt) throw new HttpError(409, "This was returned.");
+          if (p.usedAt) return;
+          store.shop.use(p, at);
+          void notifier.reward(p.userId, me.id, p, "has given you this.");
+        });
+        break;
+      }
+      case "POST purchases/:id/return": {
+        const { timeZone } = await readJson(req, ReturnBody);
+        commit(() => {
+          const p = anyPurchase(me, id!);
+          if (p.userId !== me.id) throw new HttpError(403, "Only the person who bought this can return it.");
+          const why = store.shop.whyNoReturn(p, timeZone);
+          if (why) throw new HttpError(409, why);
+          store.shop.giveBack(p.id);
+          if (p.giverId) void notifier.reward(p.giverId, me.id, p, "returned this, so there's nothing to give.");
+        });
+        break;
       }
       case "GET push":
         return json(res, 200, { publicKey: push.publicKey });
