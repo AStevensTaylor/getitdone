@@ -166,6 +166,7 @@
 				);
 				PRODUCT_BUNDLE_IDENTIFIER = app.getitdone.desktop;
 				PRODUCT_NAME = GetItDone;
+				SWIFT_VERSION = 5.0;
 			};
 			name = Debug;
 		};
@@ -184,6 +185,7 @@
 				);
 				PRODUCT_BUNDLE_IDENTIFIER = app.getitdone.desktop;
 				PRODUCT_NAME = GetItDone;
+				SWIFT_VERSION = 5.0;
 			};
 			name = Release;
 		};

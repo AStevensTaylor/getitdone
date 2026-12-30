@@ -57,11 +57,17 @@ jobs:
       - uses: actions/checkout@v7.0.1
       - uses: actions/setup-node@v7.2.0
         with: { node-version: "${{ env.NODE }}" }
-      - name: Flatpak
+      - name: Flatpak and a session
+        # Ubuntu blocks what its sandbox needs, and the builder finds its parts through the session
         run: |
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
           sudo apt-get update
-          sudo apt-get install -y flatpak
-          flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+          sudo apt-get install -y --no-install-recommends flatpak dbus-daemon
+          export XDG_RUNTIME_DIR="$RUNNER_TEMP/runtime"
+          mkdir -m 700 -p "$XDG_RUNTIME_DIR"
+          dbus-daemon --session --fork --address="unix:path=$XDG_RUNTIME_DIR/bus"
+          echo "XDG_RUNTIME_DIR=$XDG_RUNTIME_DIR" >> "$GITHUB_ENV"
+          echo "DBUS_SESSION_BUS_ADDRESS=unix:path=$XDG_RUNTIME_DIR/bus" >> "$GITHUB_ENV"
       - run: node ../prepare.js linux && npm ci
         working-directory: desktop/linux
       - run: npm run check

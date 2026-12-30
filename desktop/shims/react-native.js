@@ -3,6 +3,7 @@
 
 module.exports = Object.create(require("react-native"), {
   Alert: { get: () => require("../src/layers").Alert },
+  TextInput: { get: () => require("./text-input").TextInput },
   /** There's no pulling down with a mouse. The list looks for changes by itself. */
   RefreshControl: { value: () => null },
   /** Moves a screen reader to something on phones. */

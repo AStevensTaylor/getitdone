@@ -35,6 +35,9 @@ async function setUp(t: TestContext) {
   return { store, vision, cli, dir };
 }
 
+/** With stand-ins for the programs that capture the screen there. */
+const linuxOnly = { skip: process.platform !== "linux" };
+
 test("the terminal app adds, lists and finishes tasks", async (t) => {
   const { store, cli } = await setUp(t);
   assert.match((await cli(["add", "Post the letter", "--due", "2h", "--notes", "By the door"])).out, /^Added as [0-9a-f]{4}\.\n$/);
@@ -56,7 +59,7 @@ test("the terminal app adds, lists and finishes tasks", async (t) => {
   assert.ok(store.open().some((x) => x.title === "clean the shed"));
 });
 
-test("the terminal app sends the screen as a signed screenshot, and says how the check went", async (t) => {
+test("the terminal app sends the screen as a signed screenshot, and says how the check went", linuxOnly, async (t) => {
   const { store, vision, cli } = await setUp(t);
   const task = store.add(input({ title: "File the report", proof: "before_after", standard: "It says sent" }));
   assert.match((await cli(["done", "report"])).err, /needs a photo/);
@@ -84,7 +87,7 @@ test("the terminal app labels files by their name, and leaves camera-only tasks 
   assert.match((await cli(["proof", "only live", "--screen"])).err, /only takes photos taken in the app/);
 });
 
-test("the terminal app says what's missing when it can't capture the screen", async (t) => {
+test("the terminal app says what's missing when it can't capture the screen", linuxOnly, async (t) => {
   const { store, cli } = await setUp(t);
   store.add(input({ title: "Tidy up", proof: "photo" }));
   assert.match((await cli(["proof", "tidy", "--screen"], { WAYLAND_DISPLAY: "" })).err, /isn't on a desktop/);
