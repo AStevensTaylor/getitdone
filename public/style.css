@@ -120,6 +120,7 @@ form .choice { display: flex; align-items: center; gap: 10px; min-height: 40px; 
 .actions button { white-space: nowrap; }
 .actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin-top: 16px; }
 #steps { margin-top: 16px; }
+:is(#turns, #partner) p { margin: 0 0 12px; }
 #step-rows { margin: 0; padding: 0; list-style: none; }
 #step-rows li { display: grid; grid-template-columns: 1fr auto; align-items: center; margin: 0 0 8px; }
 #step-rows .title { grid-column: 1 / -1; margin: 0; }

@@ -79,7 +79,32 @@ export class Notifier {
 
   /** Tell people about tasks that have just come due. */
   async due(): Promise<void> {
-    await Promise.all(this.#store.takeDue().map((t) => this.#tell(t.ownerId, { title: t.title, body: dueIn(Date.parse(t.due!) - Date.now()), tag: t.id })));
+    await Promise.all([this.news(), ...this.#store.takeDue().map((t) => this.#tell(t.ownerId, { title: t.title, body: dueIn(Date.parse(t.due!) - Date.now()), tag: t.id }))]);
+  }
+
+  /** Tell people it's their turn, and partners what was missed. `by` just did something, so they know whose turn it is. */
+  async news(by?: string): Promise<void> {
+    const turns = this.#store.takeTurns().filter(({ task }) => task.ownerId !== by);
+    await Promise.all([
+      ...turns.map(({ task, news }) => this.#tell(task.ownerId, { title: task.title, body: news === "turn" ? "It's your turn next." : "The last one wasn't done, so it's still your turn.", tag: task.id })),
+      ...this.#store.takeMissed().map((t) => this.#tell(t.partnerId!, { title: t.title, body: t.status === "missed" ? `${this.#name(t.ownerId)} missed this.` : `${this.#name(t.ownerId)} hasn't done this. It was due over a day ago.`, tag: `partner-${t.id}` })),
+    ]);
+  }
+
+  async unlockAsked(task: Task): Promise<void> {
+    await this.#tell(task.partnerId!, { title: task.title, body: `${this.#name(task.creatorId)} asks you to agree to unlock this.`, tag: `partner-${task.id}` });
+  }
+
+  async unlockAnswered(task: Task, agreed: boolean): Promise<void> {
+    await this.#tell(task.creatorId, { title: task.title, body: agreed ? `${this.#name(task.partnerId!)} agreed, so it's unlocked.` : `${this.#name(task.partnerId!)} didn't agree, so it stays locked.`, tag: task.id });
+  }
+
+  async steppedDown(task: Task): Promise<void> {
+    await this.#tell(task.creatorId, { title: task.title, body: `${this.#name(task.partnerId!)} is no longer your partner for this.${task.unlockAsked ? " It unlocks in 24 hours." : ""}`, tag: task.id });
+  }
+
+  async leftTurns(task: Task, by: string): Promise<void> {
+    await this.#tell(task.creatorId, { title: task.title, body: `${this.#name(by)} has stopped taking turns.`, tag: `turns-${task.id}` });
   }
 
   async given(task: Task): Promise<void> {

@@ -6,6 +6,7 @@ import { Image, View } from "react-native";
 import { Camera } from "./Camera";
 import { api, change, sendPhoto, useData, type Shot } from "./data";
 import type { Proof, Repeat, Size, Step, Task, TaskBody } from "./model";
+import { peopleBody, PeopleFields } from "./People";
 import { AddPlace } from "./Places";
 import { Button, Choice, Field, Page, s, T, Tick } from "./ui";
 import { dueAgain, timeZone, when } from "./when";
@@ -13,8 +14,8 @@ import { dueAgain, timeZone, when } from "./when";
 void DateTimePicker;
 
 type DraftStep = Pick<Step, "id" | "title" | "needsPhoto" | "fromPhoto">;
-interface Draft { title: string; notes: string; due: string | null; repeat: Repeat | null; size: Size; proof: Proof; standard: string; placeId: string | null; ownerId: string; steps: DraftStep[] }
-type Plan = Omit<Draft, "ownerId" | "steps"> & { steps: Array<Omit<DraftStep, "id">> };
+interface Draft { title: string; notes: string; due: string | null; repeat: Repeat | null; size: Size; proof: Proof; standard: string; placeId: string | null; ownerId: string; partnerId: string | null; rotation: string[]; steps: DraftStep[] }
+type Plan = Omit<Draft, "ownerId" | "partnerId" | "rotation" | "steps"> & { steps: Array<Omit<DraftStep, "id">> };
 
 function pickDue(from: string | null, done: (iso: string) => void) {
   const start = from ? new Date(from) : new Date(new Date().setHours(18, 0, 0, 0));
@@ -36,7 +37,7 @@ function pickDue(from: string | null, done: (iso: string) => void) {
 export function Editor({ task, copy, onClose }: { task: Task | null; copy: Task | null; onClose: () => void }) {
   const { state } = useData();
   const me = state!.me;
-  const blank: Draft = { title: "", notes: "", due: null, repeat: null, size: "small", proof: "none", standard: "", placeId: null, ownerId: me, steps: [] };
+  const blank: Draft = { title: "", notes: "", due: null, repeat: null, size: "small", proof: "none", standard: "", placeId: null, ownerId: me, partnerId: state!.settings.partnerId ?? null, rotation: [], steps: [] };
   const [draft, setDraft] = useState<Draft | null>(() => {
     if (task) return { ...task, placeId: task.place?.id ?? null };
     if (!copy) return null;
@@ -110,7 +111,7 @@ export function Editor({ task, copy, onClose }: { task: Task | null; copy: Task 
     });
     const body: TaskBody = {
       id: task?.id ?? Crypto.randomUUID(), title, notes: draft.notes.trim(), due: draft.due, repeat: draft.repeat, size: draft.size, proof: draft.proof,
-      standard: draft.standard.trim(), placeId: draft.proof === "place" ? draft.placeId : null, ownerId: draft.ownerId, timeZone: timeZone(), steps,
+      standard: draft.standard.trim(), placeId: draft.proof === "place" ? draft.placeId : null, ...peopleBody(draft, task, me), timeZone: timeZone(), steps,
     };
     change(body, task ? "PUT" : "POST", task ? `tasks/${task.id}` : "tasks", body);
     onClose();
@@ -134,6 +135,7 @@ export function Editor({ task, copy, onClose }: { task: Task | null; copy: Task 
         </View>
       </View>
       <Choice<Repeat | null> label="Repeats" value={draft.repeat} onChange={(repeat) => set({ repeat })} options={[[null, "Just once"], ["daily", "Every day"], ["weekdays", "Weekdays"], ["weekly", "Every week"], ["fortnightly", "Every two weeks"], ["monthly", "Every month"]]} />
+      <PeopleFields draft={draft} onChange={set} />
       <Choice<Size> label="How big is it?" value={draft.size} onChange={(size) => set({ size })} options={[["tiny", "Tiny, 10"], ["small", "Small, 20"], ["medium", "Medium, 30"], ["large", "Large, 50"], ["huge", "Huge, 80"]]} />
       <Choice<Proof> label="How is it checked?" value={draft.proof} onChange={(proof) => set({ proof })} options={[["none", "I tick it off"], ["photo", "A photo when it's done"], ["before_after", "Before and after photos"], ["place", "Being there"]]} />
       {(draft.proof === "photo" || draft.proof === "before_after") && <Field label="What must the photo show?" value={draft.standard} onChangeText={(standard) => set({ standard })} multiline maxLength={500} />}

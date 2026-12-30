@@ -3,6 +3,7 @@ import { Alert, Image, Pressable, View } from "react-native";
 import { api, change, isManaged, isMine, personName, setState, snapshot, sync } from "./data";
 import { position } from "./location";
 import { photoProof, snoozes, type Photo, type State, type Step, type Task } from "./model";
+import { PeopleLines } from "./People";
 import { Button, Page, s, T, Tick, useTheme } from "./ui";
 import { when } from "./when";
 
@@ -23,7 +24,7 @@ function Meta({ task }: { task: Task }) {
   const parts = [
     task.repeat && REPEATS[task.repeat],
     !isMine(task) ? `for ${personName(task.ownerId)}` : !isManaged(task) ? `from ${personName(task.creatorId)}` : null,
-    task.status === "open" && task.locked && (task.unlockAt ? `unlocks ${when(task.unlockAt)}` : "locked"),
+    task.status === "open" && task.locked && (task.unlockAsked ? `waiting for ${personName(task.partnerId ?? "")} to agree to unlock it` : task.unlockAt ? `unlocks ${when(task.unlockAt)}` : "locked"),
     task.run > 1 && `${task.run} in a row`,
   ].filter(Boolean);
   if (!task.due && !parts.length) return null;
@@ -142,6 +143,7 @@ export function Card({ task, actions }: { task: Task; actions: Actions }) {
     );
   };
   const fixed = task.locked || !managed;
+  const partner = task.partnerId && personName(task.partnerId);
   const canBreakDown = mine && !busy && !early(task) && !(fixed && task.steps.some((x) => !x.done)) && (!task.after || task.after.check?.verdict === "fail");
   const later = open && task.due && !task.locked && (managed || task.maxSnooze !== null) ? snoozes(task) : [];
   const photo = photoProof(task) ? (task.after ?? task.before) : null;
@@ -150,6 +152,7 @@ export function Card({ task, actions }: { task: Task; actions: Actions }) {
     <View style={[s.card, { backgroundColor: c.card, borderColor: c.line }]}>
       <T kind="name">{task.title}</T>
       <Meta task={task} />
+      <PeopleLines task={task} />
       {!!task.notes && <T>{task.notes}</T>}
       {task.proof === "place" && <T kind="soft">{`Be at: ${task.place?.name}`}</T>}
       {photoProof(task) && !!task.standard && <T kind="soft">{`Photo must show: ${task.standard}`}</T>}
@@ -178,9 +181,11 @@ export function Card({ task, actions }: { task: Task; actions: Actions }) {
             {canBreakDown && <Button label={task.steps.length ? "Redo steps" : "Break it down"} onPress={breakDown} />}
           </View>
           <View style={[s.row, { justifyContent: "flex-end", gap: 0 }]}>
-            {mine && !managed && <Button kind="quiet" label="Hand back" onPress={() => confirm("Hand it back?", `"${task.title}" goes back to ${personName(task.creatorId)}.`, "Hand back", () => post("handback"))} />}
-            {managed && !task.locked && <Button kind="quiet" label="Lock" onPress={() => confirm(`Lock "${task.title}"?`, "You won't be able to change, skip, put off or delete it until it's done. Unlocking takes 24 hours.", "Lock", () => post("lock"))} />}
-            {managed && task.locked && (task.unlockAt ? <Button kind="quiet" label="Keep locked" onPress={() => post("lock")} /> : <Button kind="quiet" label="Unlock" onPress={() => confirm("Start unlocking?", "It takes 24 hours. Until then the task stays as it is.", "Start", () => post("unlock"))} />)}
+            {mine && !managed && task.rotation?.length > 0 && <Button kind="quiet" label="Stop taking turns" onPress={() => confirm("Stop taking turns?", `"${task.title}" goes to the next person.`, "Stop", () => post("handback"))} />}
+            {mine && !managed && !task.rotation?.length && <Button kind="quiet" label="Hand back" onPress={() => confirm("Hand it back?", `"${task.title}" goes back to ${personName(task.creatorId)}.`, "Hand back", () => post("handback"))} />}
+            {managed && !task.locked && <Button kind="quiet" label="Lock" onPress={() => confirm(`Lock "${task.title}"?`, `You won't be able to change, skip, put off or delete it until it's done. ${partner ? `Only ${partner} can agree to unlock it.` : "Unlocking takes 24 hours."}`, "Lock", () => post("lock"))} />}
+            {managed && task.locked && partner && (task.unlockAsked ? <Button kind="quiet" label="Withdraw request" onPress={() => post("lock")} /> : <Button kind="quiet" label="Ask to unlock" onPress={() => confirm("Ask to unlock?", `${partner} has to agree. Until then the task stays as it is.`, "Ask", () => post("unlock"))} />)}
+            {managed && task.locked && !partner && (task.unlockAt ? <Button kind="quiet" label="Keep locked" onPress={() => post("lock")} /> : <Button kind="quiet" label="Unlock" onPress={() => confirm("Start unlocking?", "It takes 24 hours. Until then the task stays as it is.", "Start", () => post("unlock"))} />)}
             {later.length > 0 && <Button kind="quiet" label="Snooze" onPress={() => setSnoozing(true)} />}
             {task.repeat && !task.locked && <Button kind="quiet" label="Skip" onPress={() => confirm("Skip it this time?", `"${task.title}" comes back next time.`, "Skip", () => post("skip"))} />}
             {!fixed && <Button kind="quiet" label="Edit" onPress={() => actions.edit(task)} />}
