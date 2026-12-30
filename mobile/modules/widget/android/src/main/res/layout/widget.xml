@@ -11,7 +11,8 @@
     android:minHeight="52dp"
     android:gravity="center_vertical"
     android:paddingStart="16dp"
-    android:paddingEnd="6dp"
+    android:paddingTop="4dp"
+    android:paddingEnd="10dp"
     android:orientation="horizontal">
     <TextView
       android:id="@+id/widget_left"

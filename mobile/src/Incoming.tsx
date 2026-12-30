@@ -6,7 +6,7 @@ import { AccessibilityInfo, ScrollView, View } from "react-native";
 import Incoming, { type Incoming as Item } from "../modules/incoming";
 import { isScreenshot } from "./Camera";
 import type { Shot } from "./data";
-import { useTheme } from "./ui";
+import { s, useTheme } from "./ui";
 
 const LONGEST = 2000;
 
@@ -96,5 +96,10 @@ export function Spot({ wanted, list, content, children }: { wanted: string | nul
       clearTimeout(off);
     };
   }, [wanted]);
-  return <View ref={box} style={lit && { borderRadius: 16, outlineWidth: 2, outlineColor: c.accent, outlineStyle: "solid" }}>{children}</View>;
+  return (
+    <View ref={box}>
+      {children}
+      {lit && <View pointerEvents="none" style={{ position: "absolute", top: 0, left: 0, right: 0, bottom: s.card.marginBottom, borderWidth: 2, borderColor: c.accent, borderRadius: s.card.borderRadius }} />}
+    </View>
+  );
 }
