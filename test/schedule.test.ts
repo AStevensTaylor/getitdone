@@ -43,7 +43,7 @@ test("a time zone has to be one that dates can be worked out in", () => {
 });
 
 test("a start time is the last one before it's due, whatever the clocks do", () => {
-  const opens = (due: string, start: string | null, after: string | null = null) => opensAt(due, start, "Europe/London", after);
+  const opens = (due: string, start: string | null, after: string | null = null) => opensAt(due, start, 0, "Europe/London", after);
   assert.equal(opens("2026-12-02T09:00:00.000Z", "06:00"), "2026-12-02T06:00:00.000Z");
   assert.equal(opens("2026-07-02T08:00:00.000Z", "06:00"), "2026-07-02T05:00:00.000Z");
   assert.equal(opens("2026-12-02T01:00:00.000Z", "21:00"), "2026-12-01T21:00:00.000Z");
@@ -51,4 +51,12 @@ test("a start time is the last one before it's due, whatever the clocks do", () 
   assert.equal(opens("2026-10-25T09:00:00.000Z", "22:00"), "2026-10-24T21:00:00.000Z");
   assert.equal(opens("2026-12-02T09:00:00.000Z", "06:00", "2026-12-02T07:00:00.000Z"), "2026-12-02T07:00:00.000Z");
   assert.equal(opens("2026-12-02T09:00:00.000Z", null), null);
+});
+
+test("a start can be days before it's due, at the same time of day whatever the clocks do", () => {
+  const opens = (due: string, start: string, days: number, after: string | null = null) => opensAt(due, start, days, "Europe/London", after);
+  assert.equal(opens("2026-12-04T17:00:00.000Z", "09:00", 4), "2026-11-30T09:00:00.000Z");
+  assert.equal(opens("2026-10-26T09:00:00.000Z", "09:00", 3), "2026-10-23T08:00:00.000Z");
+  assert.equal(opens("2026-12-04T17:00:00.000Z", "18:00", 1), "2026-12-03T18:00:00.000Z");
+  assert.equal(opens("2026-12-04T17:00:00.000Z", "09:00", 4, "2026-12-03T17:00:00.000Z"), "2026-12-03T17:00:00.000Z");
 });

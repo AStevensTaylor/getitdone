@@ -65,14 +65,14 @@ export function firstDue(date: string, time: string, timeZone: string, repeat: R
 }
 
 /**
- * When a task can be done from: the last `startTime` (HH:MM) before it's due, but not before `after`, when the run before
- * it was due. Null: any time.
+ * When a task can be done from: `startTime` (HH:MM), `startDays` days before the day it's due, or a day earlier if that
+ * isn't before it's due. But not before `after`, when the run before it was due. Null: any time.
  */
-export function opensAt(due: string | null, startTime: string | null, timeZone: string, after: string | null = null): string | null {
+export function opensAt(due: string | null, startTime: string | null, startDays: number, timeZone: string, after: string | null = null): string | null {
   if (!due || !startTime) return after;
   const end = Temporal.Instant.from(due).toZonedDateTimeISO(timeZone);
-  const sameDay = end.withPlainTime(startTime);
-  const start = sameDay.epochMilliseconds < end.epochMilliseconds ? sameDay : end.subtract({ days: 1 }).withPlainTime(startTime);
+  const at = (days: number) => end.subtract({ days }).withPlainTime(startTime);
+  const start = at(startDays).epochMilliseconds < end.epochMilliseconds ? at(startDays) : at(startDays + 1);
   return new Date(Math.max(start.epochMilliseconds, after ? Date.parse(after) : 0)).toISOString();
 }
 

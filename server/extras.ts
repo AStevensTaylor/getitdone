@@ -34,8 +34,10 @@ export const ExtraInput = z.object({
   goal: Goal.nullable().optional(),
   /** For proof "timer": how long to stay on it. */
   minutes: z.number().int().min(1).max(600).nullable().optional(),
-  /** The time of day it can be done from, HH:MM: the last one before it's due. */
+  /** The time of day it can be done from, HH:MM: the last one before it's due, unless `startDays` puts it earlier. */
   startTime: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, "Pick a start time.").nullable().optional(),
+  /** How many days before the day it's due it starts, so that each repeat gets the same. Only counts with a start time. */
+  startDays: z.number().int().min(0).max(3650, "That start is too long before it's due.").optional(),
 });
 export type ExtraInput = z.infer<typeof ExtraInput>;
 
@@ -46,16 +48,17 @@ export interface Extras {
   goal: Goal | null;
   minutes: number | null;
   startTime: string | null;
+  startDays: number;
   /** The due time that its start is worked out from: the one that was picked, not one it was put off to. */
   startDue: string | null;
   /** For proof "tag". */
   tag: Tag | null;
   evidence: Evidence | null;
 }
-export const NO_EXTRAS: Extras = { persistent: false, partnerId: null, rotation: [], goal: null, minutes: null, startTime: null, startDue: null, tag: null, evidence: null };
+export const NO_EXTRAS: Extras = { persistent: false, partnerId: null, rotation: [], goal: null, minutes: null, startTime: null, startDays: 0, startDue: null, tag: null, evidence: null };
 
 /** `from` with the extras in `input` that aren't left out. */
 export function withExtras(from: Extras, input: Partial<{ [K in keyof Extras]: Extras[K] | undefined }>): Extras {
   const pick = <K extends keyof Extras>(k: K): Extras[K] => (input[k] === undefined ? from[k] : (input[k] as Extras[K]));
-  return { persistent: pick("persistent"), partnerId: pick("partnerId"), rotation: pick("rotation"), goal: pick("goal"), minutes: pick("minutes"), startTime: pick("startTime"), startDue: pick("startDue"), tag: pick("tag"), evidence: pick("evidence") };
+  return { persistent: pick("persistent"), partnerId: pick("partnerId"), rotation: pick("rotation"), goal: pick("goal"), minutes: pick("minutes"), startTime: pick("startTime"), startDays: pick("startDays"), startDue: pick("startDue"), tag: pick("tag"), evidence: pick("evidence") };
 }

@@ -653,7 +653,7 @@ export class Store {
       const { lockNew, maxSnooze, strictness, cameraOnly, persist } = this.settings(creatorId);
       const persistent = input.persistent ?? (persist === "all" || (persist === "locked" && lockNew));
       const seriesId = input.repeat && input.due ? this.#addSeries(input.repeat, input.due, input.timeZone) : null;
-      return this.#insert({ ...input, ...withExtras(NO_EXTRAS, { ...input, persistent }), size: input.size ?? "small", place: input.place ?? null, id: input.id ?? randomUUID(), ownerId: input.ownerId ?? creatorId, creatorId, seriesId, opensAt: opensAt(input.due, input.startTime ?? null, input.timeZone), locked: lockNew, unlockAt: null, maxSnooze, strictness, cameraOnly, steps: editSteps([], input.steps ?? []) });
+      return this.#insert({ ...input, ...withExtras(NO_EXTRAS, { ...input, persistent }), size: input.size ?? "small", place: input.place ?? null, id: input.id ?? randomUUID(), ownerId: input.ownerId ?? creatorId, creatorId, seriesId, opensAt: opensAt(input.due, input.startTime ?? null, input.startDays ?? 0, input.timeZone), locked: lockNew, unlockAt: null, maxSnooze, strictness, cameraOnly, steps: editSteps([], input.steps ?? []) });
     });
   }
 
@@ -667,7 +667,7 @@ export class Store {
     const { id } = t;
     this.#db
       .prepare("INSERT INTO tasks (id, seriesId, title, notes, due, opensAt, proof, standard, createdAt, steps, ownerId, creatorId, locked, unlockAt, firstDue, maxSnooze, strictness, cameraOnly, place, size, extras) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
-      .run(id, t.seriesId, t.title, t.notes, t.due, t.opensAt, t.proof, t.standard, this.#iso(), JSON.stringify(t.steps), t.ownerId, t.creatorId, t.locked ? 1 : 0, t.unlockAt, t.due, t.maxSnooze, t.strictness, t.cameraOnly ? 1 : 0, t.place && JSON.stringify(t.place), t.size, JSON.stringify({ ...withExtras(NO_EXTRAS, t), startTime: t.due && t.startTime, startDue: t.due }));
+      .run(id, t.seriesId, t.title, t.notes, t.due, t.opensAt, t.proof, t.standard, this.#iso(), JSON.stringify(t.steps), t.ownerId, t.creatorId, t.locked ? 1 : 0, t.unlockAt, t.due, t.maxSnooze, t.strictness, t.cameraOnly ? 1 : 0, t.place && JSON.stringify(t.place), t.size, JSON.stringify({ ...withExtras(NO_EXTRAS, t), startTime: t.due && t.startTime, startDays: t.due && t.startTime ? t.startDays : 0, startDue: t.due }));
     this.#startNagging(id);
     return this.get(id)!;
   }
@@ -679,6 +679,7 @@ export class Store {
       if (!task || task.status !== "open") return null;
       let { seriesId } = task;
       const startTime = input.startTime === undefined ? task.startTime : input.startTime;
+      const startDays = input.due && startTime ? (input.startDays ?? task.startDays) : 0;
       const newRhythm = task.repeat !== input.repeat || (input.repeat !== null && task.due !== input.due);
       if (newRhythm) {
         // A new rhythm starts from the new due time
@@ -688,11 +689,11 @@ export class Store {
       // Putting it off doesn't move its start: that's still worked out from when it was due before
       const sameDue = task.due === input.due;
       const startDue = sameDue ? startBase(task) : input.due;
-      const opens = sameDue && !newRhythm && task.startTime === startTime ? task.opensAt
-        : opensAt(startDue, startTime, this.#zoneOfSeries(seriesId) ?? input.timeZone, newRhythm ? null : this.#lastDue(seriesId));
+      const opens = sameDue && !newRhythm && task.startTime === startTime && task.startDays === startDays ? task.opensAt
+        : opensAt(startDue, startTime, startDays, this.#zoneOfSeries(seriesId) ?? input.timeZone, newRhythm ? null : this.#lastDue(seriesId));
       this.#db
         .prepare("UPDATE tasks SET seriesId = ?, title = ?, notes = ?, due = ?, opensAt = ?, proof = ?, standard = ?, steps = ?, ownerId = ?, reminded = reminded AND due IS ?, firstDue = coalesce(firstDue, ?), place = ?, size = ?, extras = ? WHERE id = ?")
-        .run(seriesId, input.title, input.notes, input.due, opens, input.proof, input.standard, JSON.stringify(input.steps ? editSteps(task.steps, input.steps) : task.steps), input.ownerId ?? task.ownerId, input.due, input.due, input.place ? JSON.stringify(input.place) : null, input.size ?? task.size, JSON.stringify({ ...withExtras(task, input), startTime: input.due && startTime, startDue }), id);
+        .run(seriesId, input.title, input.notes, input.due, opens, input.proof, input.standard, JSON.stringify(input.steps ? editSteps(task.steps, input.steps) : task.steps), input.ownerId ?? task.ownerId, input.due, input.due, input.place ? JSON.stringify(input.place) : null, input.size ?? task.size, JSON.stringify({ ...withExtras(task, input), startTime: input.due && startTime, startDays, startDue }), id);
       if (task.due !== input.due || (input.persistent && !task.persistent)) this.#startNagging(id);
       // Whoever has it now starts for themselves
       if (task.timerAt && (input.proof !== "timer" || (input.ownerId ?? task.ownerId) !== task.ownerId)) this.setTimer(id, null);
@@ -894,7 +895,7 @@ export class Store {
         const s = this.#db.prepare("SELECT start, timeZone, repeat FROM series WHERE id = ?").get(task.seriesId) as { start: string; timeZone: string; repeat: Repeat };
         // The next one that can still be done: runs that went by meanwhile are not piled up
         const due = nextDue(s.start, s.timeZone, s.repeat, Math.max(Date.parse(task.due), at, this.#now() - graceMs(s.repeat)));
-        const next = this.#insert({ ...task, ownerId: status === "done" ? nextTurn(task) : task.ownerId, id: randomUUID(), due, opensAt: opensAt(due, task.startTime, s.timeZone, task.due), evidence: null, steps: task.steps.filter((s) => !s.fromPhoto).map((s) => newStep({ ...s, id: undefined })) });
+        const next = this.#insert({ ...task, ownerId: status === "done" ? nextTurn(task) : task.ownerId, id: randomUUID(), due, opensAt: opensAt(due, task.startTime, task.startDays, s.timeZone, task.due), evidence: null, steps: task.steps.filter((s) => !s.fromPhoto).map((s) => newStep({ ...s, id: undefined })) });
         // A question to its partner is still open too
         this.#db.prepare("UPDATE tasks SET unlockAsked = ?, turnNews = ? WHERE id = ?").run(task.unlockAsked, task.rotation.length ? (status === "done" ? "turn" : "again") : null, next.id);
       } else if (task.status === "missed" && status === "done") this.#passLate(task);

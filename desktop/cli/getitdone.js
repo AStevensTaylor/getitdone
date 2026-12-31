@@ -20,6 +20,7 @@ const HELP = `GetItDone in your terminal
   getitdone plan "<your words>"      Turn words into a task, and add it once you agree
   getitdone add "<title>"            Add a task as it is
       --due <when>  --repeat daily|weekdays|weekly|fortnightly|monthly
+      --start <when>                 It can't be done before this. Needs --due
       --notes <text>  --proof photo|before_after  --standard <what the photo must show>
   getitdone done <task>              Finish a task that needs no proof
   getitdone tick <task> <step>       Tick a step, by its number (--undo to untick)
@@ -164,6 +165,8 @@ function showTask(/** @type {any} */ t) {
   print();
   if (t.due) print(`Due: ${when(t.due)}${t.repeat ? `, ${t.repeat}` : ""}`);
   if (later(t)) print(`Can be done from: ${when(t.opensAt)}`);
+  // A plan only has what it's worked out from
+  else if (t.startTime && !("opensAt" in t)) print(`Can be done from: ${t.startTime}${t.startDays ? `, ${t.startDays} ${t.startDays === 1 ? "day" : "days"} before` : ""}`);
   if (NEEDS[t.proof]) print(`Needs: ${NEEDS[t.proof]}`);
   if (t.standard) print(`The photo must show: ${t.standard}`);
   if (t.cameraOnly) print("Only takes photos taken in the app, so not from here.");
@@ -343,13 +346,20 @@ async function yes(/** @type {string} */ question) {
 /** Filled in when the one file is made (see package.json). */
 const version = process.env.GETITDONE_VERSION;
 
+/** A start as the server keeps it: a time of day, and how many days before the day it's due. */
+function startOf(/** @type {Date} */ start, /** @type {Date} */ due) {
+  if (start >= due) throw new Problem("--start has to be before --due.");
+  const day = (/** @type {Date} */ d) => Date.UTC(d.getFullYear(), d.getMonth(), d.getDate());
+  return { startTime: [start.getHours(), start.getMinutes()].map((n) => String(n).padStart(2, "0")).join(":"), startDays: Math.round((day(due) - day(start)) / 86_400_000) };
+}
+
 async function main() {
   const { values: o, positionals: [command = "list", ...args] } = asProblem(() =>
     parseArgs({
       allowPositionals: true,
       options: {
         help: { type: "boolean", short: "h" }, version: { type: "boolean" }, json: { type: "boolean" }, yes: { type: "boolean", short: "y" }, undo: { type: "boolean" },
-        due: { type: "string" }, repeat: { type: "string" }, notes: { type: "string" }, proof: { type: "string" }, standard: { type: "string" },
+        due: { type: "string" }, start: { type: "string" }, repeat: { type: "string" }, notes: { type: "string" }, proof: { type: "string" }, standard: { type: "string" },
         screen: { type: "boolean" }, select: { type: "boolean" }, before: { type: "boolean" }, step: { type: "string" }, "no-wait": { type: "boolean" },
       },
     }));
@@ -377,8 +387,10 @@ async function main() {
     case "add": {
       if (!first) throw new Problem("What needs doing?");
       if (o.repeat && !o.due) throw new Problem("A repeating task needs --due.");
+      if (o.start && !o.due) throw new Problem("--start needs --due.");
+      const due = o.due ? time(o.due) : null;
       const id = randomUUID();
-      await api("POST", "tasks", { id, title: args.join(" "), timeZone, due: o.due ? time(o.due).toISOString() : null, ...(o.repeat ? { repeat: o.repeat } : {}), ...(o.notes ? { notes: o.notes } : {}), ...(o.proof ? { proof: o.proof } : {}), ...(o.standard ? { standard: o.standard } : {}) });
+      await api("POST", "tasks", { id, title: args.join(" "), timeZone, due: due?.toISOString() ?? null, ...(due && o.start ? startOf(time(o.start), due) : {}), ...(o.repeat ? { repeat: o.repeat } : {}), ...(o.notes ? { notes: o.notes } : {}), ...(o.proof ? { proof: o.proof } : {}), ...(o.standard ? { standard: o.standard } : {}) });
       return print(`Added as ${id.slice(0, 4)}.`);
     }
     case "plan": {

@@ -54,6 +54,11 @@ test("the terminal app adds, lists and finishes tasks", async (t) => {
   assert.match((await cli(["done", task!.id.slice(0, 6)])).out, /is done/);
   assert.equal(store.get(task!.id)!.status, "done");
   assert.match((await cli(["add", "Never", "--due", "someday"])).err, /When is "someday"/);
+  assert.equal((await cli(["add", "Report", "--due", "2099-03-06T17:00", "--start", "2099-03-02T09:00"])).code, 0);
+  const report = store.open().find((x) => x.title === "Report")!;
+  assert.deepEqual([report.startTime, report.startDays, report.opensAt], ["09:00", 4, "2099-03-02T09:00:00.000Z"]);
+  assert.match((await cli(["add", "Never", "--due", "2099-03-06T17:00", "--start", "2099-03-07T09:00"])).err, /before --due/);
+  assert.match((await cli(["add", "Never", "--start", "2h"])).err, /needs --due/);
   assert.match((await cli(["plan", "clean the shed"])).err, /--yes/);
   assert.equal((await cli(["plan", "clean the shed", "--yes"])).code, 0);
   assert.ok(store.open().some((x) => x.title === "clean the shed"));

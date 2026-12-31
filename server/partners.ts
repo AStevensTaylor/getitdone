@@ -97,7 +97,7 @@ export function partnerChange(was: PartnerSettings, want: PartnerSettings, named
 
 /** What a trusted partner sees of a task: how it's going, but not the notes, photos or places. */
 const forTrusted = (t: Task, points: number, run: number) => ({
-  id: t.id, title: t.title, due: t.due, opensAt: t.opensAt, startTime: t.startTime, repeat: t.repeat, locked: t.locked, snoozed: t.snoozed,
+  id: t.id, title: t.title, due: t.due, opensAt: t.opensAt, startTime: t.startTime, startDays: t.startDays, repeat: t.repeat, locked: t.locked, snoozed: t.snoozed,
   status: t.status, closedAt: t.closedAt, proof: t.proof, size: t.size, points, run,
   steps: { done: t.steps.filter((s) => s.done).length, total: t.steps.length },
 });

@@ -24,6 +24,8 @@ export interface ExtraInput {
   persistent: boolean; partnerId: string | null; rotation: string[]; goal: { what: "steps" | "exercise" | "sleep"; amount: number } | null; minutes: number | null;
   /** The time of day it can be done from, HH:MM. Older servers leave it out. */
   startTime?: string | null;
+  /** How many days before the day it's due it starts. Older servers leave it out. */
+  startDays?: number;
 }
 export interface Tag { id: string; name: string }
 export interface Extras extends ExtraInput {
@@ -31,7 +33,7 @@ export interface Extras extends ExtraInput {
   /** The due time its start goes by. Older servers leave it out. */
   startDue?: string | null;
 }
-export const NO_EXTRAS: Extras = { persistent: false, partnerId: null, rotation: [], goal: null, minutes: null, startTime: null, tag: null, evidence: null };
+export const NO_EXTRAS: Extras = { persistent: false, partnerId: null, rotation: [], goal: null, minutes: null, startTime: null, startDays: 0, tag: null, evidence: null };
 export interface Task extends Extras {
   id: string; title: string; notes: string; due: string | null; firstDue: string | null; latestDue: string | null; repeat: Repeat | null;
   size: Size; proof: Proof; standard: string; place: Place | null; ownerId: string; creatorId: string;
@@ -108,7 +110,7 @@ function apply(view: State, op: Op): void {
     const { steps, timeZone: _, placeId, tagId, ...fields } = op.body as TaskBody;
     const { lockNew, maxSnooze, strictness, cameraOnly } = view.settings;
     put({
-      ...NO_EXTRAS, ...fields, ownerId: fields.ownerId ?? view.me, firstDue: fields.due, latestDue: null, place: placeOf(placeId, null), tag: tagOf(tagId, null), timerAt: null, creatorId: view.me, status: "open", opensAt: opensFrom(fields.due, fields.startTime), closedAt: null,
+      ...NO_EXTRAS, ...fields, ownerId: fields.ownerId ?? view.me, firstDue: fields.due, latestDue: null, place: placeOf(placeId, null), tag: tagOf(tagId, null), timerAt: null, creatorId: view.me, status: "open", opensAt: opensFrom(fields.due, fields.startTime, fields.startDays), closedAt: null,
       locked: lockNew, unlockAt: null, maxSnooze, strictness, cameraOnly, before: null, after: null, points: 0, run: 0, snoozed: 0,
       steps: steps.map((s) => ({ ...s, done: false, photo: null })),
     });
@@ -156,11 +158,11 @@ function apply(view: State, op: Op): void {
 /** The due time a task's start goes by: not one it was put off to. */
 export const startBase = (t: Pick<Task, "due" | "firstDue" | "snoozed" | "startDue">) => t.startDue ?? (t.snoozed ? t.firstDue : t.due);
 /** When a task can be done from after an edit. Putting it off doesn't move that. See edit() in server/store.ts. */
-export function opensAfter(task: Pick<Task, "due" | "firstDue" | "repeat" | "snoozed" | "startTime" | "startDue" | "opensAt">, { due, repeat, startTime }: Pick<Task, "due" | "repeat" | "startTime">): string | null {
-  if (task.due !== due) return opensFrom(due, startTime);
-  if (task.repeat !== repeat) return opensFrom(startBase(task), startTime);
-  if ((task.startTime ?? null) === (startTime ?? null)) return task.opensAt;
-  const opens = opensFrom(startBase(task), startTime);
+export function opensAfter(task: Pick<Task, "due" | "firstDue" | "repeat" | "snoozed" | "startTime" | "startDays" | "startDue" | "opensAt">, { due, repeat, startTime, startDays }: Pick<Task, "due" | "repeat" | "startTime" | "startDays">): string | null {
+  if (task.due !== due) return opensFrom(due, startTime, startDays);
+  if (task.repeat !== repeat) return opensFrom(startBase(task), startTime, startDays);
+  if ((task.startTime ?? null) === (startTime ?? null) && (task.startDays ?? 0) === (startDays ?? 0)) return task.opensAt;
+  const opens = opensFrom(startBase(task), startTime, startDays);
   // It may be waiting for the last run's due time, which only the server knows
   return repeat && task.opensAt && (!opens || opens < task.opensAt) ? task.opensAt : opens;
 }

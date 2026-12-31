@@ -13,12 +13,18 @@ export function when(value: string | Date): string {
 }
 export const timeZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone;
 
-/** When a task can be done from: the last `startTime` before it's due. The server's `opensAt` has the last word. */
-export function opensFrom(due: string | null, startTime: string | null | undefined): string | null {
+/** How many days there are from the day of one time to the day of another. */
+export const daysBetween = (from: Date, to: Date) => Math.round((Date.UTC(to.getFullYear(), to.getMonth(), to.getDate()) - Date.UTC(from.getFullYear(), from.getMonth(), from.getDate())) / 86_400_000);
+
+/**
+ * When a task can be done from: `startTime`, `startDays` days before the day it's due, or a day earlier if that isn't
+ * before it's due. The server's `opensAt` has the last word.
+ */
+export function opensFrom(due: string | null, startTime: string | null | undefined, startDays = 0): string | null {
   if (!due || !startTime) return null;
   const end = new Date(due), [hour, minute] = startTime.split(":").map(Number) as [number, number];
   const at = (days: number) => new Date(end.getFullYear(), end.getMonth(), end.getDate() - days, hour, minute);
-  return (at(0) < end ? at(0) : at(1)).toISOString();
+  return (at(startDays) < end ? at(startDays) : at(startDays + 1)).toISOString();
 }
 
 /** When a copy of a task is due: at the original's time, or if that has passed, the next day it fits. */
