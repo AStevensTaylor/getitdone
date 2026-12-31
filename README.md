@@ -7,7 +7,7 @@ A to-do list that checks your work. One small server holds your tasks and photos
 - **Say it in your own words**: "clean the kitchen properly every Sunday evening" becomes a task with a due time, repeats, steps and the right check. Add a photo of how it looks now, and the steps are about what's in it. You see it all before it's saved.
 - **One-off tasks**, with or without a due time. They stay on the list, overdue, until you deal with them.
 - **Repeating tasks**: every day, weekday, week, two weeks or month. Finishing, skipping or missing one adds the next.
-- **Start times**: give a task a time it can't be done before, such as 06:00 for brushing your teeth by 09:00. It waits under "Coming up" until then, each time it repeats.
+- **Start dates and times**: give a task a time it can't be done before, such as 06:00 for brushing your teeth by 09:00, or Monday for a report due on Friday. It waits under "Coming up" until then, each time it repeats.
 - **Duplicating**: start a new task from any other, finished ones included, and change what's different before saving.
 - **Photo checks**: a vision model on your own hardware decides whether your photo meets the standard you wrote.
 - **Before and after checks**: take a photo before you start, and the finished photo is compared with it.
@@ -171,7 +171,7 @@ Photos go only to that server. If it's off, they wait, and are checked within a 
 
 ## How repeats work
 
-- The next one shows straight away, but opens only once the last one's due time has passed, or at its own start time if that's later.
+- The next one shows straight away, but opens only once the last one's due time has passed, or at its own start if that's later.
 - A daily or weekday task counts as missed 12 hours after it's due, others after 24 hours. Missed runs don't pile up.
 - Steps carry over to the next one, unticked. Steps worked out from a photo don't, as they were about that day's mess.
 - Editing a repeating task changes the ones after it too. Deleting it stops the repeats.

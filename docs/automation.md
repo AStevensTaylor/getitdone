@@ -101,8 +101,9 @@ curl -s "$GETITDONE_URL/api/tasks" -H "Authorization: Bearer $GETITDONE_TOKEN" -
 | `title`, `notes` | Up to 120 and 1,000 characters |
 | `due` | A time, or `null` |
 | `startTime` | The time of day it can't be done before, or `null`. In the answer, `opensAt` is when that is |
+| `startDays` | How many days before the day it's due it starts, for a start on an earlier day. Goes with `startTime`, and holds for each repeat |
 | `repeat` | `daily`, `weekdays`, `weekly`, `fortnightly`, `monthly` or `null`. Needs `due` |
-| `timeZone` | The zone that repeats and the start time go by |
+| `timeZone` | The zone that repeats and the start go by |
 | `size` | `tiny`, `small`, `medium`, `large` or `huge`, for points |
 | `ownerId` | Who is to do it: an `id` from `people`. Left out: the user |
 | `proof` | How it's finished. See below |
@@ -137,7 +138,7 @@ The vision model checks a photo after the answer is sent. Ask for `GET tasks` un
 
 | Request | |
 |---|---|
-| `PUT tasks/:id` | Change it. Send every field, not just the ones that change: one that's left out goes back to its default, apart from `size`, `steps`, `startTime`, `ownerId`, `tagId`, `persistent`, `partnerId`, `rotation`, `goal` and `minutes`, which stay as they are. Give steps that stay their `id` |
+| `PUT tasks/:id` | Change it. Send every field, not just the ones that change: one that's left out goes back to its default, apart from `size`, `steps`, `startTime`, `startDays`, `ownerId`, `tagId`, `persistent`, `partnerId`, `rotation`, `goal` and `minutes`, which stay as they are. Give steps that stay their `id` |
 | `DELETE tasks/:id` | Delete it. A repeating one stops |
 | `POST tasks/:id/skip` | Skip this run of a repeating task |
 | `POST tasks/:id/snooze` | Put it off: `{"until": "2026-03-02T12:00:00Z", "reason": "no_time"}`. A reason is `too_big`, `no_start`, `no_time`, `no_mood`, `waiting` or `pointless`, or left out. A locked task needs a limit (`maxSnooze`, in hours) to be put off, and goes no further than that |

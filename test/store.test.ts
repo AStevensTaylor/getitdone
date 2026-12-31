@@ -155,3 +155,20 @@ test("a changed start time goes by the task's own time zone, and by when it was 
   store.snooze(id, "2026-12-03T08:00:00.000Z", store.me);
   assert.equal(opens(store.edit(id, { ...teeth, due: "2026-12-03T08:00:00.000Z", startTime: "05:00" })), "02T05:00");
 });
+
+test("a start date holds for every run, moves with the due time, and goes when the start does", (t) => {
+  const { store, set } = clockStore(t, "2026-12-01T08:00:00Z");
+  const report = input({ title: "Report", due: "2026-12-04T17:00:00.000Z", repeat: "weekly", startTime: "09:00", startDays: 2 });
+  const first = store.add(report);
+  assert.equal(opens(first), "02T09:00");
+  set("2026-12-03T10:00:00Z");
+  store.finish(first.id, "done");
+  const { id, due } = store.open()[0]!;
+  const edit = (over: object) => store.edit(id, { ...report, due, ...over })!;
+  assert.deepEqual([opens(store.get(id)), store.get(id)!.startDays], ["09T09:00", 2]);
+  assert.equal(opens(edit({ startDays: 3 })), "08T09:00");
+  // An app from before start dates leaves it out
+  assert.equal(opens(edit({ startDays: undefined, title: "The report" })), "08T09:00");
+  assert.equal(opens(edit({ startDays: undefined, due: "2026-12-12T17:00:00.000Z" })), "09T09:00");
+  assert.equal(edit({ startTime: null }).startDays, 0);
+});

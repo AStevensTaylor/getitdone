@@ -58,10 +58,10 @@ test("server errors mean unavailable, not a verdict", async (t) => {
 });
 
 test("a description becomes a whole task, with the model's day and time in the person's zone", async (t) => {
-  const answer = { seen: "", title: "Deep clean the kitchen", notes: "", repeat: "weekly", due_date: "2026-07-05", due_time: "19:00", start_time: "17:00", time_given: true, place: "", size: "large", proof: "before_after", standard: "The oven is clean", steps: [{ title: "Soak the racks", needs_photo: true }, { title: " ", needs_photo: false }] };
+  const answer = { seen: "", title: "Deep clean the kitchen", notes: "", repeat: "weekly", due_date: "2026-07-05", due_time: "19:00", start_time: "17:00", start_date: "", time_given: true, place: "", size: "large", proof: "before_after", standard: "The oven is clean", steps: [{ title: "Soak the racks", needs_photo: true }, { title: " ", needs_photo: false }] };
   const { requests, vision } = await model(t, [JSON.stringify(answer)]);
   const plan = await vision.plan("clean the kitchen on sundays at 7", "Europe/London", { detail: "normal", photos: "normal" }, [], null, [], Date.parse("2026-07-01T10:00:00Z"));
-  assert.deepEqual(plan, { title: "Deep clean the kitchen", notes: "", repeat: "weekly", due: "2026-07-05T18:00:00.000Z", startTime: "17:00", proof: "before_after", standard: "The oven is clean", size: "large", steps: [{ title: "Soak the racks", needsPhoto: true, fromPhoto: false }], placeId: null });
+  assert.deepEqual(plan, { title: "Deep clean the kitchen", notes: "", repeat: "weekly", due: "2026-07-05T18:00:00.000Z", startTime: "17:00", startDays: 0, proof: "before_after", standard: "The oven is clean", size: "large", steps: [{ title: "Soak the racks", needsPhoto: true, fromPhoto: false }], placeId: null });
   assert.match(requests[0].body.messages[1].content[0].text, /Wednesday 2026-07-01 \(today\)[^]*Sunday 2026-07-05[^]*<time_now>11:00</);
 });
 test("what to do now is asked once, and can only be answered from the list", async (t) => {
@@ -75,7 +75,7 @@ test("what to do now is asked once, and can only be answered from the list", asy
   assert.equal(bad.requests.length, 1);
 });
 test("a time they didn't give is moved out of a busy stretch, and one they did give isn't", async (t) => {
-  const answer = { seen: "", title: "Call the dentist", notes: "", repeat: "no", due_date: "2026-07-02", due_time: "", start_time: "", time_given: false, place: "", size: "tiny", proof: "none", standard: "", steps: [] };
+  const answer = { seen: "", title: "Call the dentist", notes: "", repeat: "no", due_date: "2026-07-02", due_time: "", start_time: "", start_date: "", time_given: false, place: "", size: "tiny", proof: "none", standard: "", steps: [] };
   const { vision } = await model(t, [JSON.stringify(answer), JSON.stringify({ ...answer, due_time: "18:00", time_given: true }), JSON.stringify({ ...answer, due_time: "18:00" })]);
   const busy = [{ start: Date.parse("2026-07-02T17:00:00Z"), end: Date.parse("2026-07-02T19:00:00Z") }];
   const plan = (words: string) => vision.plan(words, "UTC", { detail: "normal", photos: "normal" }, [], null, busy, Date.parse("2026-07-01T10:00:00Z"));
@@ -88,7 +88,7 @@ test("a time they didn't give is moved out of a busy stretch, and one they did g
 });
 
 test("a plan can use a timer, a health goal or a saved tag, but only for an app that knows them", async (t) => {
-  const answer = { seen: "", title: "Job", notes: "", repeat: "no", due_date: "", due_time: "", start_time: "", time_given: false, place: "", size: "small", proof: "none", standard: "", steps: [], tag: "", goal: "none", goal_amount: 0, timer_minutes: 0 };
+  const answer = { seen: "", title: "Job", notes: "", repeat: "no", due_date: "", due_time: "", start_time: "", start_date: "", time_given: false, place: "", size: "small", proof: "none", standard: "", steps: [], tag: "", goal: "none", goal_amount: 0, timer_minutes: 0 };
   const plan = async (over: object, proofs: Array<"tag" | "health" | "timer"> = ["tag", "health", "timer"]) => {
     const { requests, vision } = await model(t, [JSON.stringify({ ...answer, ...over })]);
     const made = await vision.plan("job", "UTC", { detail: "normal", photos: "normal" }, [{ id: "p", name: "Gym", lat: 1, lon: 2 }], null, undefined, undefined, { proofs, tags: [{ id: "t", name: "Pill box" }] });
@@ -107,9 +107,23 @@ test("a plan can use a timer, a health goal or a saved tag, but only for an app 
 });
 
 test("a start time alone makes it due by the end of the day", async (t) => {
-  const answer = { seen: "", title: "Call Mum", notes: "", repeat: "no", due_date: "2026-07-02", due_time: "", start_time: "19:00", time_given: true, place: "", size: "tiny", proof: "none", standard: "", steps: [] };
+  const answer = { seen: "", title: "Call Mum", notes: "", repeat: "no", due_date: "2026-07-02", due_time: "", start_time: "19:00", start_date: "", time_given: true, place: "", size: "tiny", proof: "none", standard: "", steps: [] };
   const { vision } = await model(t, [JSON.stringify(answer), JSON.stringify({ ...answer, start_time: "10:00" })]);
   const plan = async () => { const p = await vision.plan("call mum tomorrow", "UTC", { detail: "normal", photos: "normal" }, [], null, [], Date.parse("2026-07-01T10:00:00Z")); return [p.startTime, p.due]; };
   assert.deepEqual(await plan(), ["19:00", "2026-07-02T23:59:00.000Z"]);
   assert.deepEqual(await plan(), ["10:00", "2026-07-02T18:00:00.000Z"]);
+});
+
+test("a day to start on is kept as days before it's due", async (t) => {
+  const answer = { seen: "", title: "Write the report", notes: "", repeat: "no", due_date: "2026-07-10", due_time: "", start_time: "", start_date: "2026-07-06", time_given: false, place: "", size: "large", proof: "none", standard: "", steps: [] };
+  const plan = async (over: object) => {
+    const { vision } = await model(t, [JSON.stringify({ ...answer, ...over })]);
+    const p = await vision.plan("write the report", "UTC", { detail: "normal", photos: "normal" }, [], null, [], Date.parse("2026-07-01T10:00:00Z"));
+    return [p.startTime, p.startDays, p.due];
+  };
+  assert.deepEqual(await plan({}), ["00:00", 4, "2026-07-10T18:00:00.000Z"]);
+  // On another day, a start later in the day than the due time is fine
+  assert.deepEqual(await plan({ start_time: "19:00" }), ["19:00", 4, "2026-07-10T18:00:00.000Z"]);
+  for (const start_date of ["2026-07-10", "2026-07-12", "2026-02-31", "Monday"]) assert.deepEqual(await plan({ start_date }), [null, 0, "2026-07-10T18:00:00.000Z"]);
+  assert.deepEqual(await plan({ due_date: "" }), [null, 0, null]);
 });

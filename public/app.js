@@ -157,7 +157,7 @@ const rules = (s) => ({ locked: s?.lockNew ?? false, maxSnooze: s?.maxSnooze ?? 
 const persistNew = (s) => s?.persist === "all" || (s?.persist === "locked" && s.lockNew);
 
 /** What only some tasks have. See server/extras.ts. */
-const NO_EXTRAS = { persistent: false, partnerId: null, rotation: [], goal: null, minutes: null, startTime: null, startDue: null, tag: null, evidence: null };
+const NO_EXTRAS = { persistent: false, partnerId: null, rotation: [], goal: null, minutes: null, startTime: null, startDays: 0, startDue: null, tag: null, evidence: null };
 
 function apply(view, op) {
   const [what, id, action, sub, last] = op.path.split("/");
@@ -166,7 +166,7 @@ function apply(view, op) {
   if (!id) {
     const { steps, timeZone: _, ...fields } = op.body;
     return place({
-      ...NO_EXTRAS, ...fields, ...rules(view.settings), upcoming: [], firstDue: fields.due, latestDue: null, checkIn: null, points: 0, run: 0, snoozed: 0, place: placeOf(view, null, fields.placeId), tag: tagOf(view, null, fields.tagId), timerAt: null, ownerId: fields.ownerId ?? view.me, creatorId: view.me, status: "open", opensAt: opensFrom(fields.due, fields.startTime), closedAt: null, unlockAt: null, before: null, after: null,
+      ...NO_EXTRAS, ...fields, ...rules(view.settings), upcoming: [], firstDue: fields.due, latestDue: null, checkIn: null, points: 0, run: 0, snoozed: 0, place: placeOf(view, null, fields.placeId), tag: tagOf(view, null, fields.tagId), timerAt: null, ownerId: fields.ownerId ?? view.me, creatorId: view.me, status: "open", opensAt: opensFrom(fields.due, fields.startTime, fields.startDays), closedAt: null, unlockAt: null, before: null, after: null,
       steps: steps.map((s) => ({ ...s, done: false, photo: null })),
     });
   }
@@ -219,21 +219,24 @@ function when(iso) {
   if (t >= startOfDay(1) && t < startOfDay(2)) return `tomorrow ${time}`;
   return `${d.toLocaleDateString([], { weekday: "short", day: "numeric", month: "short" })} ${time}`;
 }
-/** When a task can be done from: the last `startTime` before it's due. The server's `opensAt` has the last word. */
-function opensFrom(due, startTime) {
+/**
+ * When a task can be done from: `startTime`, `startDays` days before the day it's due, or a day earlier if that isn't
+ * before it's due. The server's `opensAt` has the last word.
+ */
+function opensFrom(due, startTime, startDays = 0) {
   if (!due || !startTime) return null;
   const end = new Date(due), [hour, minute] = startTime.split(":").map(Number);
   const at = (days) => new Date(end.getFullYear(), end.getMonth(), end.getDate() - days, hour, minute);
-  return (at(0) < end ? at(0) : at(1)).toISOString();
+  return (at(startDays) < end ? at(startDays) : at(startDays + 1)).toISOString();
 }
 /** The due time a task's start goes by: not one it was put off to. */
 const startBase = (task) => task.startDue ?? (task.snoozed ? task.firstDue : task.due);
 /** When a task can be done from after an edit. Putting it off doesn't move that. See edit() in server/store.ts. */
-function opensAfter(task, { due, repeat, startTime }) {
-  if (task.due !== due) return opensFrom(due, startTime);
-  if (task.repeat !== repeat) return opensFrom(startBase(task), startTime);
-  if ((task.startTime ?? null) === (startTime ?? null)) return task.opensAt;
-  const opens = opensFrom(startBase(task), startTime);
+function opensAfter(task, { due, repeat, startTime, startDays }) {
+  if (task.due !== due) return opensFrom(due, startTime, startDays);
+  if (task.repeat !== repeat) return opensFrom(startBase(task), startTime, startDays);
+  if ((task.startTime ?? null) === (startTime ?? null) && (task.startDays ?? 0) === (startDays ?? 0)) return task.opensAt;
+  const opens = opensFrom(startBase(task), startTime, startDays);
   // It may be waiting for the last run's due time, which only the server knows
   return repeat && task.opensAt && (!opens || opens < task.opensAt) ? task.opensAt : opens;
 }
@@ -741,16 +744,51 @@ const syncStandard = () => {
   proofFields.sync();
   syncStart();
 };
-/** Say when a start time makes the task open. */
-const syncStart = () => {
-  const due = field("due").value, start = field("startTime");
-  start.disabled = !due;
+/** How many days before it's due the picked start date is. Null: none was picked, so it's the last start time before it's due. */
+let startDays = null;
+function fillStart(task) {
+  field("startTime").value = task?.startTime ?? "";
+  startDays = (task?.startTime && task.startDays) || null;
+}
+/** The due time that the start goes by. */
+function startsBy() {
+  const due = field("due").value;
   // Put off, it still opens when it did
-  const from = due && editing?.due && due === localValue(new Date(editing.due)) ? startBase(editing) : due;
-  const opens = from && opensFrom(new Date(from).toISOString(), start.value);
+  if (due && editing?.due && due === localValue(new Date(editing.due))) return new Date(startBase(editing));
+  return due ? new Date(due) : null;
+}
+/** The start as it's filled in: what to save, when it opens the task, and what's wrong with it. */
+function readStart() {
+  const by = startsBy();
+  // A day without a time is all of it
+  const startTime = (by && (field("startTime").value || (startDays !== null && "00:00"))) || null;
+  if (!startTime) return { startTime: null, startDays: 0 };
+  const start = { startTime, startDays: startDays ?? 0 };
+  const [hour, minute] = startTime.split(":").map(Number);
+  if (startDays !== null && new Date(by.getFullYear(), by.getMonth(), by.getDate() - startDays, hour, minute) >= by) {
+    const putOff = localValue(by) !== field("due").value;
+    return { ...start, problem: putOff ? `The start has to be before ${when(by)}, when it was due before it was put off.` : "The start has to be before it's due." };
+  }
+  if (start.startDays > 3650) return { ...start, problem: "That start is too long before it's due." };
+  return { ...start, opens: opensFrom(by.toISOString(), startTime, start.startDays) };
+}
+/** Keep the start date in step with the due time, and say when it makes the task open. */
+const syncStart = () => {
+  const by = startsBy(), day = field("startDate");
+  day.disabled = field("startTime").disabled = !by;
+  const { opens } = readStart();
+  if (by && startDays !== null) day.value = localValue(new Date(by.getFullYear(), by.getMonth(), by.getDate() - startDays)).slice(0, 10);
+  else day.value = opens ? localValue(new Date(opens)).slice(0, 10) : "";
   $("#opens").hidden = !opens;
-  if (opens) $("#opens").textContent = `It waits under "Coming up", and can be done from ${when(opens)}.${field("repeat").value ? " The same goes for each repeat." : ""}`;
+  if (opens) $("#opens").textContent = `It waits under "Coming up", and can be done from ${when(opens)}.${field("repeat").value ? " Each repeat starts as long before it's due." : ""}`;
 };
+// Runs before the form's own listener, which draws the rest
+field("startDate").addEventListener("change", () => {
+  const by = startsBy(), day = field("startDate").value;
+  if (!day || !by) return void (startDays = null);
+  const [y, m, d] = day.split("-").map(Number);
+  startDays = Math.round((Date.UTC(by.getFullYear(), by.getMonth(), by.getDate()) - Date.UTC(y, m - 1, d)) / 86_400_000);
+});
 const who = peopleFields(form, el, () => state);
 /** The places to pick from, with the task's own even if it's no longer on the list. */
 function showPlaces(chosen) {
@@ -798,8 +836,8 @@ function edit(original, copy = null) {
     field("size").value = task.size;
     field("repeat").value = task.repeat ?? "";
     field("due").value = task.due ? localValue(new Date(task.due)) : "";
-    field("startTime").value = task.startTime ?? "";
   }
+  fillStart(task);
   field("persistent").checked = task ? task.persistent : persistNew(state.settings);
   const people = state.people.filter((p) => p.id !== state.me);
   field("ownerId").replaceChildren(new Option("Me", state.me), ...people.map((p) => new Option(p.name, p.id)));
@@ -859,7 +897,7 @@ $("#plan").onclick = async () => {
       field("size").value = plan.size;
       field("repeat").value = plan.repeat ?? "";
       field("due").value = plan.due ? localValue(new Date(plan.due)) : "";
-      field("startTime").value = plan.startTime ?? "";
+      fillStart(plan);
       showPlaces(state.places?.find((p) => p.id === plan.placeId));
       proofFields.fill({ ...plan, tag: state.tags?.find((t) => t.id === plan.tagId) }, state.tags);
       $("#step-rows").replaceChildren(...plan.steps.map(stepRow));
@@ -921,8 +959,8 @@ form.onsubmit = async (event) => {
   const dueField = field("due").value;
   const repeat = field("repeat").value || null;
   if (repeat && !dueField) return editorError("Pick when it's first due, so it can repeat from then.");
-  const startTime = (dueField && field("startTime").value) || null;
-  if (startTime && dueField.endsWith(`T${startTime}`)) return editorError("The start time has to be different from when it's due.");
+  const start = readStart();
+  if (start.problem) return editorError(start.problem);
   // An untouched due time keeps its seconds, so saving other changes doesn't restart the repeats
   const untouched = editing?.due && dueField === localValue(new Date(editing.due));
   const title = field("title").value.trim();
@@ -937,7 +975,8 @@ form.onsubmit = async (event) => {
     notes: field("notes").value.trim(),
     ownerId: field("ownerId").value,
     due: untouched ? editing.due : dueField ? new Date(dueField).toISOString() : null,
-    startTime,
+    startTime: start.startTime,
+    startDays: start.startDays,
     repeat,
     size: field("size").value,
     persistent: field("persistent").checked,

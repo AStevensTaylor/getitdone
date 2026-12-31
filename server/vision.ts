@@ -47,8 +47,9 @@ export interface Plan {
   tagId?: string | null;
   goal?: Goal | null;
   minutes?: number | null;
-  /** The time of day it can be done from. */
+  /** The time of day it can be done from, and how many days before it's due. */
   startTime: string | null;
+  startDays: number;
 }
 /** The newer proofs a plan may use, and the tags the person has saved. */
 export interface Extra {
@@ -125,6 +126,7 @@ const Planned = z.object({
   due_date: z.string().describe("YYYY-MM-DD, taken from the calendar. For a repeating task, the first time. Empty if they gave no day or time"),
   due_time: z.string().describe("HH:MM on a 24-hour clock. Empty if they gave none"),
   start_time: z.string().describe("HH:MM: the earliest time of day it can be done, if they gave a stretch of time or it repeats at a part of the day. Otherwise empty"),
+  start_date: z.string().describe("YYYY-MM-DD: the first day it can be done, if they gave one that's before the day it's due. Otherwise empty"),
   place: z.string().describe("If being there is the proof: the name of one of their saved places, exactly as listed. Otherwise empty"),
   proof: z.enum(PHOTO_PROOFS).describe("none, if being at a saved place is the proof"),
   standard: z.string().describe("What the finished photo must show, in one sentence. Empty if proof is none"),
@@ -156,6 +158,8 @@ const PLAN_SYSTEM = `You set up tasks for a to-do app. A person describes a job 
 Use only what they said. Never make up a day, a time or a repeat. Work out days such as "tomorrow" or "Friday" from the calendar you are given. If they gave a time but no day, use the next time it comes round. The due time is the latest moment that still counts: "before Friday" is Thursday at 23:59, "by Friday" is Friday. For a part of the day, use its end: morning 12:00, lunchtime 13:00, afternoon 17:00, evening 21:00, tonight 23:00.
 
 The start time is for jobs that make no sense before a time of day. "Between 6 and 9am" starts at 06:00 and is due at 09:00; "not before 10" starts at 10:00. A job that repeats at a part of the day starts when that part does: morning 06:00, lunchtime 12:00, afternoon 12:00, evening 17:00, night or bedtime 20:00. Leave it empty for everything else: a single time such as "at 7pm" or "by noon" is only when it's due.
+
+The start date is for a job they can or want to start only from a certain day, and that's due on a later one. "Start on Monday, due Friday" and "between Monday and Friday" start on Monday and are due on Friday. For a repeating task, give the one that goes with the first due date. Leave it empty when they gave no such day. If they gave a day to start and nothing about when it's due, say so in the notes instead.
 
 Don't repeat the day, time or repeat in the notes, as they have their own fields.
 
@@ -366,13 +370,18 @@ export class LocalVision implements Vision {
     const repeat = r.repeat === "no" ? null : r.repeat;
     const clock = (due: string) => Temporal.Instant.from(due).toZonedDateTimeISO(timeZone).toPlainTime().toString({ smallestUnit: "minute" });
     const given = /^([01]\d|2[0-3]):[0-5]\d$/.test(r.start_time) ? r.start_time : null;
+    const plainDate = (day: string) => (/^\d{4}-\d\d-\d\d$/.test(day) && z.iso.date().safeParse(day).success ? Temporal.PlainDate.from(day) : null);
     let planned = firstDue(r.due_date, r.due_time, timeZone, repeat, now);
+    const startDay = plainDate(r.start_date);
+    const dueDay = plainDate(r.due_date) ?? (planned && Temporal.Instant.from(planned).toZonedDateTimeISO(timeZone).toPlainDate());
+    const between = startDay && dueDay ? startDay.until(dueDay).days : 0;
+    const startDays = between > 0 && between <= 3650 ? between : 0;
     // "Not before 7pm" and no more: the usual due time would be too early
-    if (planned && given && !r.due_time && clock(planned) <= given) planned = firstDue(r.due_date, "23:59", timeZone, repeat, now);
+    if (planned && given && !startDays && !r.due_time && clock(planned) <= given) planned = firstDue(r.due_date, "23:59", timeZone, repeat, now);
     // A time they gave always stands
     // Without a due time there's nothing to start before, and one at the due time says nothing
-    const startTime = planned && given !== clock(planned) ? given : null;
-    const due = planned && !startTime && !(r.time_given && r.due_time) && !namesTime(description) ? aroundBusy(planned, busy, timeZone, repeat, now) : planned;
+    const startTime = !planned ? null : startDays ? (given ?? "00:00") : given !== clock(planned) ? given : null;
+    const due = planned && (!startTime || startDays) && !(r.time_given && r.due_time) && !namesTime(description) ? aroundBusy(planned, busy, timeZone, repeat, now) : planned;
     const more = proofs.length && !place ? appProof(r as z.infer<typeof PlannedExtra>, extra) : null;
     const proven = place || more?.proof;
     return {
@@ -380,6 +389,7 @@ export class LocalVision implements Vision {
       notes: r.notes.trim().slice(0, 1000),
       due,
       startTime,
+      startDays,
       ...(planned && due !== planned ? { movedFrom: planned } : {}),
       repeat,
       // They've taken the before photo already

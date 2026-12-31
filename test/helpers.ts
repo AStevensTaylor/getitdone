@@ -64,7 +64,7 @@ export class FakeVision implements Vision {
   async plan(description: string, _timeZone: string, _taste: unknown, _places: unknown = [], photo: Image | null = null, busy: Busy = []) {
     this.busy = busy;
     this.calls.push({ kind: `plan ${description}`, job: { title: "", notes: "", standard: "" }, hasBefore: photo !== null });
-    return { title: description, notes: "", due: null, startTime: null, repeat: null, proof: "photo" as const, standard: "It's done", steps: [{ title: "Start", needsPhoto: true }], placeId: null, size: "medium" as const };
+    return { title: description, notes: "", due: null, startTime: null, startDays: 0, repeat: null, proof: "photo" as const, standard: "It's done", steps: [{ title: "Start", needsPhoto: true }], placeId: null, size: "medium" as const };
   }
   /** Which task it picks, by its number in the question. */
   now: () => string | Promise<string> = () => "1";
