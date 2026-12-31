@@ -4,6 +4,7 @@ import * as ImagePicker from "expo-image-picker";
 import { useRef, useState } from "react";
 import { Image, View } from "react-native";
 import { Dimensions, PixelRatio } from "react-native";
+import VolumeKeys from "../modules/volume-keys";
 import type { Shot } from "./data";
 import type { Source } from "./model";
 import { Button, Page, T } from "./ui";
@@ -32,8 +33,12 @@ export function Camera({ title, cameraOnly, onUse, onClose }: { title: string; c
   const [ready, setReady] = useState(false);
   const [error, setError] = useState("");
   const camera = useRef<CameraView>(null);
+  const working = useRef(false);
 
   const work = async (get: () => Promise<Shot | null>) => {
+    // Both volume keys at once come before the screen shows it's busy
+    if (working.current) return;
+    working.current = true;
     setBusy(true);
     setError("");
     try {
@@ -42,6 +47,7 @@ export function Camera({ title, cameraOnly, onUse, onClose }: { title: string; c
     } catch {
       setError("That photo couldn't be used. Try another.");
     }
+    working.current = false;
     setBusy(false);
   };
   const take = () =>
@@ -78,6 +84,8 @@ export function Camera({ title, cameraOnly, onUse, onClose }: { title: string; c
         )
       }
     >
+      {/* Also there once the photo is taken, so that a key that's still held doesn't change the volume */}
+      {permission?.granted && <VolumeKeys onPress={() => { if (ready && !shot) void take(); }} />}
       <View style={{ aspectRatio: 3 / 4, borderRadius: 12, overflow: "hidden", backgroundColor: "#000" }}>
         {shot ? (
           <Image source={{ uri: shot.uri }} style={{ flex: 1 }} resizeMode="contain" accessibilityLabel="The photo you took" />

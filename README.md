@@ -86,6 +86,7 @@ Use `tailscale_user`, not `tailscale_login`, which leaves out the domain and so 
 
 - **Reminders set on the phone**, which arrive on time without a push service.
 - **Photos signed by the phone's secure hardware.** The key can't be copied off the phone, and the server checks with Google's certificates that it was made there, by your build of the app. Those photos are labelled "verified phone".
+- **The volume keys take the photo** while the camera is open.
 - **Fake locations are refused** when checking in.
 - **It updates itself** from your server. See below.
 - **A home screen widget** with your next tasks, what's left today and a button to add one. "Show task names on the widget" in Settings turns the names off.
@@ -288,6 +289,6 @@ npm test
 npm run check   # types
 ```
 
-`server/schedule.ts` works out due dates, `store.ts` keeps the data, `checker.ts` runs the photo queue, `vision.ts` talks to the model, `now.ts` picks what to do now, `busy.ts` plans around a calendar, `identity.ts` tells who is asking, `notify.ts` sends reminders and `app.ts` is the API. The client is plain JavaScript in `public/`, with no build step. The Android app in `mobile/` is React Native with Expo, and its Kotlin modules are `device-key`, which signs the photos, `proofs`, which reads tags and health data, `incoming`, which takes what's shared, and `widget`, which draws the home screen widget. In the web app, `outbox.js` holds changes until the server has them, and `sw.js` makes it work offline.
+`server/schedule.ts` works out due dates, `store.ts` keeps the data, `checker.ts` runs the photo queue, `vision.ts` talks to the model, `now.ts` picks what to do now, `busy.ts` plans around a calendar, `identity.ts` tells who is asking, `notify.ts` sends reminders and `app.ts` is the API. The client is plain JavaScript in `public/`, with no build step. The Android app in `mobile/` is React Native with Expo, and its Kotlin modules are `device-key`, which signs the photos, `proofs`, which reads tags and health data, `incoming`, which takes what's shared, `volume-keys`, which lets the volume keys take photos, and `widget`, which draws the home screen widget. In the web app, `outbox.js` holds changes until the server has them, and `sw.js` makes it work offline.
 
 The desktop apps are React Native too, for GTK, Windows and Mac. `desktop/prepare.js` puts together what one is made of: the screens from `mobile/src`, the desktop's own versions of some in `overlay/`, and `shims/` for Expo's packages. Each system's native code does the same few things, listed in `NativeHost.ts`. `desktop/cli/getitdone.js` is the terminal app. GitHub Actions builds them all, and has each one send its screen as proof. To release, raise `version` in `desktop/package.json` and push a tag with the same number, such as `v0.1.1`.
