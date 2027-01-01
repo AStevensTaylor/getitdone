@@ -1,7 +1,8 @@
-Download the file for your computer and open it:
+Download the file for your phone or computer and open it:
 
 | | |
 |---|---|
+| Android 9 and later | `GetItDone-android.apk` |
 | Linux (x64) | `GetItDone-linux-x64.flatpak` |
 | Windows 10 and 11 (x64) | `GetItDone-windows-x64.exe` |
 | macOS 14 and later | `GetItDone-mac.zip` |

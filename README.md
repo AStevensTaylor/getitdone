@@ -88,10 +88,24 @@ Use `tailscale_user`, not `tailscale_login`, which leaves out the domain and so 
 - **Photos signed by the phone's secure hardware.** The key can't be copied off the phone, and the server checks with Google's certificates that it was made there, by your build of the app. Those photos are labelled "verified phone".
 - **The volume keys take the photo** while the camera is open.
 - **Fake locations are refused** when checking in.
-- **It updates itself** from your server. See below.
+- **It updates itself** from GitHub. See below.
 - **A home screen widget** with your next tasks, what's left today and a button to add one. "Show task names on the widget" in Settings turns the names off.
 
-You build it yourself, so that it's signed with your own key. You need the Android SDK and JDK 17:
+On your phone, open the web app and choose "Download the Android app" under Settings, or get `GetItDone-android.apk` from the [releases page](https://github.com/AStevensTaylor/getitdone/releases/latest). Open the installed app and enter your server's `https://` address. The phone has to be on your tailnet.
+
+For verified photos, tell the server which key the app is signed with. For the one from the releases page, that's:
+
+```sh
+ANDROID_APP_CERT=1b05744311b375ef4ecd9c7e8ebc48426cb6a35c80094b1b9d33fcf39483af9b
+```
+
+Without it, everything else still works.
+
+Phones look for a new version every hour or so and download it over Wi-Fi. The first time, the app says it's ready, and "Update now" takes you to the Android setting that lets it install updates. After that, on Android 12 and later, updates go in by themselves when the app hasn't been used for 10 minutes. On older versions you confirm each one. Android only accepts an update signed with the same key. Versions before 0.4.0 look on your server instead: put the new APK there as `getitdone.apk` in `DATA_DIR` once, or install it by hand.
+
+### Building it yourself
+
+You can sign it with your own key instead. You need the Android SDK and JDK 17:
 
 ```sh
 keytool -genkeypair -keystore ~/getitdone.p12 -storetype PKCS12 -alias getitdone -keyalg EC -groupname secp256r1 -validity 14000
@@ -105,11 +119,7 @@ cd android
 
 Keep the key and its password safe: without them, you can't update the app, only remove it and install it again.
 
-Copy `app/build/outputs/apk/release/app-release.apk` to `getitdone.apk` in the server's `DATA_DIR`, or point `ANDROID_APP` at it. On your phone, open the web app and choose "Download the Android app" under Settings. Open the installed app and enter your server's `https://` address. The phone has to be on your tailnet.
-
-To update everyone, raise `version` and `versionCode` in `mobile/app.json`, build again with the same key and replace `getitdone.apk` on the server. Phones look for it every hour or so and download it over Wi-Fi. The first time, the app says it's ready, and "Update now" takes you to the Android setting that lets it install updates. After that, on Android 12 and later, updates go in by themselves when the app hasn't been used for 10 minutes. On older versions you confirm each one. Android only accepts an update signed with the same key.
-
-For verified photos, give the server the SHA-256 fingerprint of your key's certificate, which `keytool -list -v` prints, as `ANDROID_APP_CERT`. Without it, everything else still works.
+Copy `app/build/outputs/apk/release/app-release.apk` to `getitdone.apk` in the server's `DATA_DIR`, or point `ANDROID_APP` at it, and the web app offers that one. Set `ANDROID_APP_CERT` to your certificate's SHA-256 fingerprint, which `keytool -list -v` prints. Yours doesn't take updates signed with another key, so either install new versions by hand, or change the address in `mobile/src/releases.ts` to a copy of this project that publishes your own.
 
 News from other people, such as being given a task or asked to unlock one, comes when the app next syncs. With the app closed that's every 15 minutes at best, so the web app's reminders are quicker. If you use both on one phone, everything is announced twice.
 
@@ -291,4 +301,6 @@ npm run check   # types
 
 `server/schedule.ts` works out due dates, `store.ts` keeps the data, `checker.ts` runs the photo queue, `vision.ts` talks to the model, `now.ts` picks what to do now, `busy.ts` plans around a calendar, `identity.ts` tells who is asking, `notify.ts` sends reminders and `app.ts` is the API. The client is plain JavaScript in `public/`, with no build step. The Android app in `mobile/` is React Native with Expo, and its Kotlin modules are `device-key`, which signs the photos, `proofs`, which reads tags and health data, `incoming`, which takes what's shared, `volume-keys`, which lets the volume keys take photos, and `widget`, which draws the home screen widget. In the web app, `outbox.js` holds changes until the server has them, and `sw.js` makes it work offline.
 
-The desktop apps are React Native too, for GTK, Windows and Mac. `desktop/prepare.js` puts together what one is made of: the screens from `mobile/src`, the desktop's own versions of some in `overlay/`, and `shims/` for Expo's packages. Each system's native code does the same few things, listed in `NativeHost.ts`. `desktop/cli/getitdone.js` is the terminal app. GitHub Actions builds them all, and has each one send its screen as proof. To release, raise `version` in `desktop/package.json` and push a tag with the same number, such as `v0.1.1`.
+The desktop apps are React Native too, for GTK, Windows and Mac. `desktop/prepare.js` puts together what one is made of: the screens from `mobile/src`, the desktop's own versions of some in `overlay/`, and `shims/` for Expo's packages. Each system's native code does the same few things, listed in `NativeHost.ts`. `desktop/cli/getitdone.js` is the terminal app. GitHub Actions builds them all, and has each one send its screen as proof. The Android app is built there too.
+
+To release them all, give `desktop/package.json` and `mobile/app.json` the same new `version`, raise `versionCode` in the second, and push a tag with that number, such as `v0.4.0`. The Android app is signed in the last step, with two secrets of the `release` environment: `ANDROID_KEY`, the `.p12` file in base64 with its key named `getitdone`, and `ANDROID_KEY_PASSWORD`. Only let `v*` tags use that environment.

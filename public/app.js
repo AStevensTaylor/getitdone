@@ -1121,15 +1121,16 @@ async function showInstall() {
   const android = /Android/.test(navigator.userAgent);
   // iPads call themselves Macs, but no Mac has a touch screen
   const apple = /iPhone|iPad/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
-  const apk = android && (await fetch("/getitdone.apk", { method: "HEAD" }).then((r) => r.ok, () => false));
-  $("#install-android").hidden = $("#install-apk").hidden = !apk;
+  // One that whoever runs this server built comes first
+  if (android && (await fetch("/getitdone.apk", { method: "HEAD" }).then((r) => r.ok, () => false))) $("#install-apk").href = "/getitdone.apk";
+  $("#install-android").hidden = $("#install-apk").hidden = !android;
   $("#install-web").hidden = installed || !installPrompt;
   const how = $("#install-how");
-  how.hidden = installed || Boolean(installPrompt) || apk;
+  how.hidden = installed || Boolean(installPrompt) || android;
   how.textContent = apple ? "Tap the Share button, then \"Add to Home Screen\"." : "Open your browser's menu and choose \"Install app\" or \"Add to Home Screen\". If it isn't there, this browser can't install it, or it's installed already.";
   const computer = !android && !apple;
   $("#install-desktop").hidden = $("#get-desktop").hidden = !computer;
-  $("#install").hidden = installed && !apk && !computer;
+  $("#install").hidden = installed && !android && !computer;
 }
 $("#install-web").onclick = async () => {
   const asked = installPrompt;
