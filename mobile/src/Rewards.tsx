@@ -8,7 +8,7 @@ import { Alert, View } from "react-native";
 import { api, ApiError, change, personName, sync, useData, waitingOps } from "./data";
 import type { Op } from "./model";
 import { shopWithChanges, type Limit, type Purchase, type Reward, type RewardBody, type Shop } from "./shop";
-import { Button, Choice, Field, Page, s, T, useTheme } from "./ui";
+import { Button, Choice, Field, Linked, Page, s, T, useTheme } from "./ui";
 import { timeZone, when } from "./when";
 
 const LIMIT_TEXT = { day: "once a day", week: "once a week", month: "once a month" };
@@ -32,7 +32,7 @@ function Row({ title, notes, children }: { title: string; notes: Array<string | 
   const c = useTheme();
   return (
     <View style={{ paddingVertical: 10, borderTopWidth: 1, borderColor: c.line, gap: 2 }}>
-      <T kind="name">{title}</T>
+      <T kind="name"><Linked>{title}</Linked></T>
       {notes.filter(Boolean).map((n) => <T key={String(n)} kind="soft">{n}</T>)}
       {children && <View style={[s.row, { marginTop: 6 }]}>{children}</View>}
     </View>

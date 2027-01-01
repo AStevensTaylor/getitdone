@@ -1,6 +1,8 @@
 // @ts-check
 // Accountability partners and taking turns: what's shown about them, and their fields in the editor.
 
+import { linked } from "./links.js";
+
 /** Whose turn it is, and who's next. */
 export function turnText({ rotation, ownerId }, me, person) {
   const at = rotation?.indexOf(ownerId) ?? -1;
@@ -46,7 +48,7 @@ export function peopleCards({ el, change, manage, see, when, person, me }) {
     partner(task) {
       const answer = (action) => change(task, "POST", `tasks/${task.id}/${action}`, { asked: task.unlockAsked });
       return el("article", { className: "task" },
-        el("h3", { textContent: task.title }),
+        el("h3", {}, linked(task.title)),
         el("p", { className: "meta" }, due(task), `, for ${person(task.ownerId)}${task.locked ? ", locked" : ""}, ${task.points} points`),
         task.unlockAsked && el("p", { textContent: `${person(task.creatorId)} asks to unlock this. Unlocked, it can be changed, put off or deleted.` }),
         el("div", { className: "buttons" },
@@ -69,7 +71,7 @@ export function peopleCards({ el, change, manage, see, when, person, me }) {
         ),
       );
     },
-    turn: (task) => el("article", { className: "task" }, el("h3", { textContent: task.title }), el("p", { className: "meta" }, due(task)), el("p", { className: "soft", textContent: turnText(task, me, person) })),
+    turn: (task) => el("article", { className: "task" }, el("h3", {}, linked(task.title)), el("p", { className: "meta" }, due(task)), el("p", { className: "soft", textContent: turnText(task, me, person) })),
   };
 }
 

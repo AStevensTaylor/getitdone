@@ -2,6 +2,8 @@
 // The Rewards page: things to spend points on. Changes to rewards go through the queue like any other. Buying and
 // returning don't, as only the server knows what's left to spend.
 
+import { linked } from "./links.js";
+
 const LIMIT_TEXT = { day: "once a day", week: "once a week", month: "once a month" };
 const HAD_TEXT = { day: "You've had this today", week: "You've had this this week", month: "You've had this this month" };
 /** Loosest first, as in server/shop.ts. */
@@ -63,7 +65,7 @@ export function setUpRewards({ $, el, api, change, sync, when, person, now }) {
   const button = (textContent, onclick, className = "", disabled = false) => el("button", { type: "button", textContent, onclick, className, disabled: disabled || busy });
   const say = (message = "") => ($(".error", page).textContent = message);
   const row = (title, notes, ...buttons) =>
-    el("li", {}, el("div", {}, el("b", { textContent: title }), notes.filter(Boolean).map((n) => el("p", { className: "soft", textContent: n }))), el("div", { className: "buttons" }, buttons.flat()));
+    el("li", {}, el("div", {}, el("b", {}, linked(title)), notes.filter(Boolean).map((n) => el("p", { className: "soft", textContent: n }))), el("div", { className: "buttons" }, buttons.flat()));
   const section = (title, rows, ...more) => (rows.length || more.length ? el("section", {}, el("h3", { textContent: title }), rows.length ? el("ul", { className: "rewards" }, rows) : null, more) : null);
 
   /** Read the shop from the server, or failing that, as it was last time. */

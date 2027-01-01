@@ -4,7 +4,7 @@ import { useState } from "react";
 import { Alert, View } from "react-native";
 import { api, change, personName, setState, useData } from "./data";
 import type { OthersTurn, PartnerAsk, PartnerTask, State, Task, TaskBody } from "./model";
-import { Button, Choice, s, T, Tick, useTheme } from "./ui";
+import { Button, Choice, Linked, s, T, Tick, useTheme } from "./ui";
 import { when } from "./when";
 
 function TurnText({ task }: { task: Pick<Task, "rotation" | "ownerId"> }) {
@@ -36,7 +36,7 @@ export function PartnerCard({ task }: { task: PartnerTask }) {
   const stepDown = () => Alert.alert("Step down?", `You'll no longer be the partner for "${task.title}". Unlocking it will then take 24 hours.`, [{ text: "Cancel", style: "cancel" }, { text: "Step down", onPress: () => post("stepdown") }]);
   return (
     <View style={[s.card, { backgroundColor: c.card, borderColor: c.line }]}>
-      <T kind="name">{task.title}</T>
+      <T kind="name"><Linked>{task.title}</Linked></T>
       <T kind="soft"><Due due={task.due} />{`, for ${personName(task.ownerId)}${task.locked ? ", locked" : ""}, ${task.points} points`}</T>
       {task.unlockAsked && <T>{`${personName(task.creatorId)} asks to unlock this. Unlocked, it can be changed, put off or deleted.`}</T>}
       {task.unlockAsked && (
@@ -95,7 +95,7 @@ export function OthersTurnCard({ task }: { task: OthersTurn }) {
   const c = useTheme();
   return (
     <View style={[s.card, { backgroundColor: c.card, borderColor: c.line }]}>
-      <T kind="name">{task.title}</T>
+      <T kind="name"><Linked>{task.title}</Linked></T>
       <Due due={task.due} />
       <TurnText task={task} />
     </View>

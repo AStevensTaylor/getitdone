@@ -2,6 +2,7 @@
 // "What should I do now?": asks the server for one task, or picks one here by the same rules it falls back on.
 
 import { canStart, choose } from "/choose.js";
+import { linked } from "./links.js";
 
 /** What has been turned down, and when that last happened. The next sitting starts afresh, even if the page stayed open. */
 let turnedDown = { ids: new Set(), at: 0 };
@@ -41,10 +42,10 @@ export function setUpNow({ $, api, lists, isOffline, show }) {
     if (!tasks.some((t) => t.id === choice?.id)) choice = choose(tasks, situation);
     chosen = tasks.find((t) => t.id === choice?.id) ?? null;
     working(false);
-    $("h3", answer).textContent = chosen?.title ?? (able.length ? "That was everything." : "Nothing can be started right now.");
+    $("h3", answer).replaceChildren(...linked(chosen?.title ?? (able.length ? "That was everything." : "Nothing can be started right now.")));
     $(".why", answer).textContent = choice?.why ?? (able.length ? "You've been through all the tasks you can start now." : "");
     $(".first", answer).hidden = !choice;
-    $(".first span", answer).textContent = choice?.first ?? "";
+    $(".first span", answer).replaceChildren(...linked(choice?.first ?? ""));
     $(".unread", answer).hidden = !choice || !note || choice.by === "model";
     $(".do", answer).hidden = $(".other", answer).hidden = !chosen;
     $(".again", answer).hidden = Boolean(chosen) || !able.length;
