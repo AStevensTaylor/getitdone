@@ -6,9 +6,7 @@ interface Updates {
   code: number;
   /** Whether Android can install an update without asking each time, once it's allowed at all. */
   canBeQuiet: boolean;
-  /** The SHA-256 of the installed app's file, in hex. */
-  installedHash(): Promise<string>;
-  /** What a downloaded file is. A code of 0: it isn't this app. */
+  /** What a downloaded file is. A code of 0: it isn't this app, or it's signed with another key, so Android wouldn't install it. */
   inspect(path: string): Promise<{ hash: string; version: string; code: number }>;
   /** Whether what's downloaded now may cost money. */
   metered(): boolean;

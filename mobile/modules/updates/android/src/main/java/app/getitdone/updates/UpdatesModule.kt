@@ -7,6 +7,7 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageInfo
 import android.content.pm.PackageInstaller
+import android.content.pm.PackageManager
 import android.net.ConnectivityManager
 import android.net.Uri
 import android.os.Build
@@ -36,9 +37,8 @@ class UpdatesModule : Module() {
     Constant("code") { PackageInfoCompat.getLongVersionCode(installed).toDouble() }
     Constant("canBeQuiet") { Build.VERSION.SDK_INT >= 31 }
 
-    AsyncFunction("installedHash") { hash(File(context.applicationInfo.sourceDir)) }
     AsyncFunction("inspect") { path: String ->
-      val found = context.packageManager.getPackageArchiveInfo(path, 0)?.takeIf { it.packageName == context.packageName }
+      val found = context.packageManager.getPackageArchiveInfo(path, PackageManager.GET_SIGNING_CERTIFICATES)?.takeIf { it.packageName == context.packageName && signers(it) == signers(context.packageManager.getPackageInfo(context.packageName, PackageManager.GET_SIGNING_CERTIFICATES)) }
       mapOf("hash" to hash(File(path)), "version" to (found?.versionName ?: ""), "code" to (found?.let { PackageInfoCompat.getLongVersionCode(it).toDouble() } ?: 0.0))
     }
     Function("metered") { context.getSystemService(ConnectivityManager::class.java).isActiveNetworkMetered }
@@ -48,6 +48,8 @@ class UpdatesModule : Module() {
     }
     AsyncFunction("install") { path: String, quietly: Boolean, promise: Promise -> install(File(path), quietly, promise) }
   }
+
+  private fun signers(of: PackageInfo) = of.signingInfo?.apkContentsSigners?.toSet()
 
   private fun hash(file: File): String {
     val digest = MessageDigest.getInstance("SHA-256")

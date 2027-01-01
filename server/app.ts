@@ -924,7 +924,7 @@ export function createApp({ store, checker, vision, notifier, push, maps, auth, 
       const found = statSync(apk, { throwIfNoEntry: false });
       if (found?.isFile()) {
         const headers = { "content-type": "application/vnd.android.package-archive", "content-length": found.size, "cache-control": "no-cache" };
-        // The app compares this with its own, to know when there's a new version
+        // Apps before 0.4.0 compare this with their own, to know when there's a new version. Later ones look on GitHub
         if (req.method === "HEAD") return void hashOf(apk, found).then((hash) => res.writeHead(200, { ...headers, etag: `"${hash}"` }).end(), () => res.destroy());
         res.writeHead(200, headers);
         return void createReadStream(apk).on("error", () => res.destroy()).pipe(res);
