@@ -6,6 +6,7 @@ import { setUpRewards } from "./rewards.js";
 import { applyPartner, askedText, peopleCards, peopleFields, taskLine, turnText } from "/people.js";
 import { setUpCalendar } from "/calendar.js";
 import { setUpNow } from "/now.js";
+import { linked } from "./links.js";
 import { showReview } from "./review.js";
 import { putOff } from "./snooze.js";
 import { applyProof, applyTimer, asks, finishedWith, PROOFS, runTimers, setUpFields, timerButtons } from "./proofs.js";
@@ -351,7 +352,7 @@ function steps(task) {
     el("ul", {}, task.steps.map((s) => {
       const box = el("input", { type: "checkbox", checked: s.done, disabled: s.needsPhoto || !isMine(task) || task.status !== "open" || busy.has(task.id) });
       box.onchange = () => change(task, "POST", `tasks/${task.id}/steps/${s.id}`, { done: box.checked });
-      return el("li", {}, el("label", {}, box, el("span", { textContent: s.title })), s.needsPhoto && stepProof(task, s));
+      return el("li", {}, el("label", {}, box, el("span", {}, linked(s.title))), s.needsPhoto && stepProof(task, s));
     })),
   );
 }
@@ -465,14 +466,14 @@ function card(task) {
   if (!fixed) more.push(button("Delete", () => remove(task), "quiet"));
 
   return el("article", { id: `task-${task.id}`, tabIndex: -1, className: "task" },
-    el("h3", { textContent: task.title }),
+    el("h3", {}, linked(task.title)),
     meta(task),
     task.rotation?.length > 0 && el("p", { className: "soft", textContent: turnText(task, state.me, person) }),
     task.partnerId && el("p", { className: "soft", textContent: `Accountability partner: ${person(task.partnerId)}` }),
-    task.notes && el("p", { textContent: task.notes }),
+    task.notes && el("p", {}, linked(task.notes)),
     task.proof === "place" && el("p", { className: "soft", textContent: `Be at: ${task.place?.name}` }),
     asks(task) && el("p", { className: "soft", textContent: asks(task) }),
-    photoProof(task) && task.standard && el("p", { className: "soft", textContent: `Photo must show: ${task.standard}` }),
+    photoProof(task) && task.standard && el("p", { className: "soft" }, linked(`Photo must show: ${task.standard}`)),
     photos(task),
     result(task),
     steps(task),
@@ -483,9 +484,9 @@ function card(task) {
 
 function closedRow(task, open) {
   const row = el("details", { className: "closed", open },
-    el("summary", {}, el("span", { textContent: task.title }), el("span", { className: "soft", textContent: `${STATUS_TEXT[task.status]}${isMine(task) ? "" : ` by ${person(task.ownerId)}`} ${when(task.closedAt)}${task.points ? `, +${task.points}` : ""}` })),
+    el("summary", {}, el("span", {}, linked(task.title)), el("span", { className: "soft", textContent: `${STATUS_TEXT[task.status]}${isMine(task) ? "" : ` by ${person(task.ownerId)}`} ${when(task.closedAt)}${task.points ? `, +${task.points}` : ""}` })),
     meta(task),
-    task.notes && el("p", { textContent: task.notes }),
+    task.notes && el("p", {}, linked(task.notes)),
     task.evidence && el("p", { className: "soft", textContent: finishedWith(task) }),
     photos(task),
     result(task),
@@ -1169,7 +1170,7 @@ async function openReview() {
 function showStats(s, them = null) {
   $("#stats-title").textContent = them ? `${person(them.id)}'s progress` : "Progress";
   $("#open-review").hidden = $("#stats .worth").hidden = Boolean(them);
-  const lines = (tasks) => tasks.map((t) => el("li", {}, el("b", { textContent: t.title }), el("span", { textContent: taskLine(t, when, REPEAT_TEXT) })));
+  const lines = (tasks) => tasks.map((t) => el("li", {}, el("b", {}, linked(t.title)), el("span", { textContent: taskLine(t, when, REPEAT_TEXT) })));
   $("#their-tasks").replaceChildren(...(them ? [["To do", them.open], ["Finished", them.closed]] : []).flatMap(([title, tasks]) => [el("h3", { textContent: title }), tasks.length ? el("ul", {}, lines(tasks)) : el("p", { className: "soft", textContent: "Nothing yet." })]));
   const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
   const number = (value, label) => el("div", {}, el("b", { textContent: value }), el("span", { textContent: label }));

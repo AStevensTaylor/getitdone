@@ -96,6 +96,7 @@ const FILES: Record<string, [path: string, type: string]> = {
   "/app.js": ["public/app.js", "text/javascript; charset=utf-8"],
   "/snooze.js": ["public/snooze.js", "text/javascript; charset=utf-8"],
   "/review.js": ["public/review.js", "text/javascript; charset=utf-8"],
+  "/links.js": ["public/links.js", "text/javascript; charset=utf-8"],
   "/style.css": ["public/style.css", "text/css; charset=utf-8"],
   "/manifest.webmanifest": ["public/manifest.webmanifest", "application/manifest+json"],
   "/choose.js": ["public/choose.js", "text/javascript; charset=utf-8"],

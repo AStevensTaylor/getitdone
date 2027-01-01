@@ -7,7 +7,7 @@ import { early, photoProof, snoozes, type Photo, type State, type Step, type Tas
 import { PeopleLines } from "./People";
 import { Snooze } from "./Snooze";
 import { ProofButton, TimerButtons } from "./Proofs";
-import { Button, Page, s, T, Tick, useTheme } from "./ui";
+import { Button, Linked, Page, s, T, Tick, useTheme } from "./ui";
 import { when } from "./when";
 import { computer, device } from "./platform";
 
@@ -163,14 +163,14 @@ export function Card({ task, actions }: { task: Task; actions: Actions }) {
 
   return (
     <View style={[s.card, { backgroundColor: c.card, borderColor: c.line }]}>
-      <T kind="name">{task.title}</T>
+      <T kind="name"><Linked>{task.title}</Linked></T>
       <Meta task={task} />
       <PeopleLines task={task} />
-      {!!task.notes && <T>{task.notes}</T>}
+      {!!task.notes && <T><Linked>{task.notes}</Linked></T>}
       {task.proof === "place" && <T kind="soft">{`Be at: ${task.place?.name}`}</T>}
       {asks(task) && <T kind="soft">{asks(task)}</T>}
       {task.evidence && <T kind="soft">{`Proof: ${task.evidence.text}${task.evidence.verified ? ", verified phone" : ""}`}</T>}
-      {photoProof(task) && !!task.standard && <T kind="soft">{`Photo must show: ${task.standard}`}</T>}
+      {photoProof(task) && !!task.standard && <T kind="soft"><Linked>{`Photo must show: ${task.standard}`}</Linked></T>}
       {(task.before || task.after) && (
         <View style={{ flexDirection: "row", gap: 10 }}>
           {([["Before", task.before], ["After", task.after]] as const).map(([label, p]) => p && (

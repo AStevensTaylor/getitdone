@@ -19,6 +19,7 @@ A to-do list that checks your work. One small server holds your tasks and photos
 - **Accountability partners**: someone who's told when you miss a locked task, and has to agree before it can be unlocked.
 - **Taking turns**: a repeating task can go round a few people. Doing it passes it to the next.
 - **What should I do now?** Say how long you've got and how you feel, and it picks one task and a first step.
+- **Links**: web addresses in a task's title, notes and steps open when you click or tap them.
 - **Works offline**: carry on without a connection, photos included. Changes go out when you're back.
 - **Rewards**: spend the points you've earned on treats you set yourself, or offer some to others.
 - **Hard to keep putting off**: tasks can keep reminding you until they're done, putting one off again asks what's in the way, and a weekly review shows what's stuck.

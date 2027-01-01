@@ -27,6 +27,7 @@ in
         # Tests compare these with their counterparts
         ../mobile/src/nag.ts
         ../mobile/src/choose.ts
+        ../mobile/src/links.ts
         # Another runs the terminal app
         ../desktop/address.js
         ../desktop/cli

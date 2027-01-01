@@ -1,8 +1,9 @@
 import { StatusBar } from "expo-status-bar";
 import { createContext, useContext, type ReactNode } from "react";
-import { ActivityIndicator, KeyboardAvoidingView, Pressable, ScrollView, StyleSheet, Text, TextInput, useColorScheme, View, type TextInputProps, type TextProps } from "react-native";
+import { ActivityIndicator, Alert, KeyboardAvoidingView, Linking, Pressable, ScrollView, StyleSheet, Text, TextInput, useColorScheme, View, type AccessibilityActionEvent, type TextInputProps, type TextProps } from "react-native";
 import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
 import { Layers, Modal } from "./layers";
+import { split } from "./links";
 
 const light = { bg: "#faf8f5", card: "#ffffff", ink: "#211d18", soft: "#6b6359", line: "#e3ddd4", accent: "#a84f05", onAccent: "#ffffff", good: "#27703f", bad: "#b3261e", wait: "#f6ecdc" };
 const dark: typeof light = { bg: "#171411", card: "#221e1a", ink: "#f1ece5", soft: "#aaa095", line: "#3a342d", accent: "#f0a04b", onAccent: "#231300", good: "#7fcf97", bad: "#ff9c92", wait: "#33291b" };
@@ -37,6 +38,13 @@ const text = StyleSheet.create({
   error: { fontSize: 15, lineHeight: 21 },
   good: { fontSize: 16, lineHeight: 23 },
 });
+
+const openLink = (url: string) => void Linking.openURL(url).catch(() => Alert.alert("That link couldn't be opened", url));
+/** What someone wrote, with its web addresses as links. Goes inside a text. */
+export function Linked({ children }: { children: string }) {
+  const c = useTheme();
+  return split(children).map((part, i) => (part.url ? <Text key={i} accessibilityRole="link" onPress={() => openLink(part.url!)} style={{ color: c.accent, textDecorationLine: "underline" }}>{part.text}</Text> : part.text));
+}
 
 export function Button({ label, onPress, kind = "plain", disabled, busy }: { label: string; onPress: () => void; kind?: "primary" | "plain" | "quiet"; disabled?: boolean | undefined; busy?: boolean }) {
   const c = useTheme();
@@ -85,10 +93,13 @@ export function Choice<V>({ label, value, options, onChange }: { label: string; 
 
 export function Tick({ label, checked, onChange, disabled }: { label: string; checked: boolean; onChange: (v: boolean) => void; disabled?: boolean }) {
   const c = useTheme();
+  // A screen reader takes the whole row as one thing, so it gets the links as actions of it
+  const links = [...new Set(split(label).flatMap((p) => p.url ?? []))];
+  const actions = links.length > 0 && { accessibilityActions: links.map((url) => ({ name: url, label: `Open ${url}` })), onAccessibilityAction: (e: AccessibilityActionEvent) => openLink(e.nativeEvent.actionName) };
   return (
-    <Pressable accessibilityRole="checkbox" accessibilityState={{ checked, disabled: Boolean(disabled) }} disabled={disabled} onPress={() => onChange(!checked)} style={s.tick}>
+    <Pressable {...actions} accessibilityRole="checkbox" accessibilityState={{ checked, disabled: Boolean(disabled) }} disabled={disabled} onPress={() => onChange(!checked)} style={s.tick}>
       <View style={[s.box, { borderColor: checked ? c.accent : c.soft, backgroundColor: checked ? c.accent : "transparent" }, disabled && { opacity: 0.6 }]}>{checked && <Text style={{ color: c.onAccent, fontWeight: "700", lineHeight: 20 }}>✓</Text>}</View>
-      <Text style={{ flex: 1, color: checked ? c.soft : c.ink, fontSize: 16, lineHeight: 22 }}>{label}</Text>
+      <Text style={{ flex: 1, color: checked ? c.soft : c.ink, fontSize: 16, lineHeight: 22 }}><Linked>{label}</Linked></Text>
     </Pressable>
   );
 }

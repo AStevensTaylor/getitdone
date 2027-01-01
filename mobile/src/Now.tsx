@@ -2,7 +2,7 @@ import { useRef, useState } from "react";
 import { View } from "react-native";
 import { canStart, choose, type Choice as Chosen, type Situation } from "./choose";
 import { api, snapshot } from "./data";
-import { Button, Choice, Field, Page, T } from "./ui";
+import { Button, Choice, Field, Linked, Page, T } from "./ui";
 import { timeZone } from "./when";
 
 /** What has been turned down, and when that last happened. The next sitting starts afresh, even if the app stayed open. */
@@ -69,9 +69,9 @@ export function Now({ onClose, onShow }: { onClose: () => void; onShow: (id: str
       }
     >
       <View accessibilityLiveRegion="polite" style={{ gap: 10 }}>
-        <T style={{ fontSize: 20, lineHeight: 27, fontWeight: "700" }}>{answer.title}</T>
+        <T style={{ fontSize: 20, lineHeight: 27, fontWeight: "700" }}><Linked>{answer.title}</Linked></T>
         {!!answer.why && <T>{answer.why}</T>}
-        {choice && <T><T style={{ fontWeight: "700" }}>Start with: </T>{choice.first}</T>}
+        {choice && <T><T style={{ fontWeight: "700" }}>Start with: </T><Linked>{choice.first}</Linked></T>}
         {answer.unread && <T kind="soft">What you wrote couldn't be read this time, so this goes by the due times and what you picked.</T>}
       </View>
     </Page>

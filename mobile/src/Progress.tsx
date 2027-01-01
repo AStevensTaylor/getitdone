@@ -3,7 +3,7 @@ import { Pressable, View } from "react-native";
 import { api, personName } from "./data";
 import { REPEATS } from "./Card";
 import type { TrustedTask } from "./model";
-import { Button, Page, T, useTheme } from "./ui";
+import { Button, Linked, Page, T, useTheme } from "./ui";
 import { timeZone, when } from "./when";
 
 interface Day { date: string; points: number; done: number }
@@ -25,7 +25,7 @@ const Tasks = ({ title, tasks }: { title: string; tasks: TrustedTask[] }) => (
   <>
     <T kind="heading">{title}</T>
     {!tasks.length && <T kind="soft">Nothing yet.</T>}
-    {tasks.map((t) => <View key={t.id} style={{ paddingVertical: 6 }}><T>{t.title}</T><T kind="soft">{taskLine(t)}</T></View>)}
+    {tasks.map((t) => <View key={t.id} style={{ paddingVertical: 6 }}><T><Linked>{t.title}</Linked></T><T kind="soft">{taskLine(t)}</T></View>)}
   </>
 );
 
