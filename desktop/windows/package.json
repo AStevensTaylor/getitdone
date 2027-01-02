@@ -13,10 +13,10 @@
     "@noble/hashes": "^2.5.1",
     "react": "19.2.3",
     "react-native": "0.85.3",
-    "react-native-windows": "0.85.4"
+    "react-native-windows": "1.0.0"
   },
   "devDependencies": {
-    "@react-native-community/cli": "20.0.0",
+    "@react-native-community/cli": "20.2.0",
     "@react-native/babel-preset": "0.85.3",
     "@react-native/metro-config": "0.85.3",
     "@react-native/typescript-config": "0.85.3",
